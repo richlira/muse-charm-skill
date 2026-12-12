@@ -6,7 +6,10 @@ Muse Charm, checks them against the real screen geometry, and writes the message
 The Charm page sees a 480 x 480 px viewport with corners of radius 144 and the camera at the top center.
 What looks fine in the Mac preview can be 1.5 mm tall in your hand. This skill designs in millimeters.
 
-![Checker contact sheet](docs/sheet-app.png)
+![Sky and Run, Lalo on the Charm screen](docs/hero.png)
+
+<sub>Sky (weather app) and Run, Lalo (pixel-art runner), both built with this skill, shown at the Charm's real
+screen shape.</sub>
 
 ## What's inside
 
@@ -19,6 +22,23 @@ What looks fine in the Mac preview can be 1.5 mm tall in your hand. This skill d
 | `templates/probe.html` | Probe page to open once on the device and photograph |
 | `scripts/check.py` | Checker: renders like the Charm, flags clipped text, camera overlap, small targets, page scroll, missing `color-scheme`, external requests |
 | `refs/prompt-pixo-run.md` | The brief that produced a working pixel-art runner on the device (translated from the original Spanish) |
+| `examples/` | Two finished Spaces built with the skill: `sky` and `run-lalo` |
+
+## Examples
+
+| Example | What it is |
+|---|---|
+| [`examples/sky`](examples/sky/index.html) | Weather app in four pages: now, next hours with chance of rain, next days, and a city picker with °F or °C. Live data from [Open-Meteo](https://open-meteo.com) (free, no key), cached for offline use |
+| [`examples/run-lalo`](examples/run-lalo/index.html) | Pixel-art auto-runner: tap to jump, hold to jump higher, coins and a saved best score |
+
+Each one is a single `index.html`. Open it in a desktop browser to try it, or give it to Muse to make a Space.
+
+## The checker
+
+`scripts/check.py` renders a page at 480 x 480 the way the Charm shows it and draws what goes wrong: gray is
+what the rounded corners clip, red is the camera, green is the safe box, and numbered boxes mark each issue.
+
+![Checker contact sheet](docs/sheet-app.png)
 
 ## Install
 
@@ -37,8 +57,8 @@ Then ask Claude Code for "a game for my Muse Charm" or "an app for the Charm".
 ## Status
 
 - The geometry comes from one community measurement on a real Charm (credited below) plus Meta's spec sheet.
-- Pixo Run, built from `refs/prompt-pixo-run.md`, ran on the device. The templates pass the checker in Chromium
-  but have not been photographed on a Charm yet.
+- Pixo Run, built from `refs/prompt-pixo-run.md`, ran on the device. The templates and the examples pass the
+  checker in Chromium but have not been photographed on a Charm yet.
 - Still open: whether a horizontal swipe reaches the page, what the system draws at the top and bottom, and
   whether Muse accepts an attached or pasted HTML file. `probe.html` answers those.
 

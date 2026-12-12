@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Run Lalo</title>
+<style>
+/* Run Lalo: endless platform runner for the Muse Charm, 480 x 480 CSS px, with a daytime 8-bit look.
+   Lalo runs on his own; the only control is jumping (tap = short jump, hold = high jump).
+   Character, enemies, blocks and sounds are original.
+   Pixel art on a 160 x 160 canvas scaled 3x with no smoothing. Text lives in the DOM. */
+:root{color-scheme:dark only;--ink:#ffffff;--muted:#eef4ff;--outline:#10203a;--font:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:#000;transform:translate(-50%,-50%)}
+#canvas{position:absolute;left:0;top:0;width:480px;height:480px;image-rendering:pixelated;image-rendering:crisp-edges}
+#hud{position:absolute;inset:0;pointer-events:none;font-family:var(--font);color:var(--ink);text-align:center;
+  text-shadow:2px 0 var(--outline),-2px 0 var(--outline),0 2px var(--outline),0 -2px var(--outline),2px 2px var(--outline),-2px 2px var(--outline),2px -2px var(--outline),-2px -2px var(--outline),0 4px var(--outline)}
+#meters{position:absolute;left:120px;width:240px;top:68px;font:800 44px/48px var(--font);font-variant-numeric:tabular-nums;transition:transform .15s}
+#meters.milestone{transform:scale(1.12)}
+#coins{position:absolute;left:310px;top:28px;height:32px;display:flex;align-items:center;gap:10px;font:700 22px/32px var(--font);font-variant-numeric:tabular-nums}
+#coins i{display:block;width:10px;height:14px;border-radius:50%;background:#ffd23f;border:2px solid #c98a14;box-shadow:0 0 0 2px var(--outline)}
+#title{position:absolute;left:60px;width:360px;top:146px;font:800 48px/56px var(--font)}
+#detail{position:absolute;left:60px;width:360px;top:212px;font:500 22px/30px var(--font);color:var(--muted)}
+#message{position:absolute;left:90px;width:300px;top:392px;font:600 24px/30px var(--font)}
+.blink{animation:blink 1.6s ease-in-out infinite}
+@keyframes blink{50%{opacity:.6}}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){.blink{animation:none}#meters{transition:none}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="canvas" width="160" height="160"></canvas>
+  <div id="hud">
+    <div id="coins" data-chrome><i></i><span>0</span></div>
+    <div id="meters"></div>
+    <div id="title"></div>
+    <div id="detail"></div>
+    <div id="message"></div>
+  </div>
+</div>
+
+<script>
+// ---------- Config (charm-spec.md, sections 2 and 6). Coordinates in canvas pixels (1 = 3 CSS px) ----------
+const W = 480, P = 160, T = 16;                 // a 16 px tile = 48 CSS px = 1 meter
+const GROUND = 112;                             // ground surface: y 336 CSS, bottom edge of the wide band
+const CEILING = 48;                             // highest the head goes: y 144 CSS, top edge of the wide band
+const HX = 32;                                  // Lalo stays at x 96 CSS
+const GRAV = 900, GRAV_HOLD = 500;              // gravity; holding lowers it while rising = high jump
+const V_JUMP = -210, V_MAX = 320, V_BOUNCE = -170, V_BOUNCE_HIGH = -250;
+const COYOTE = 0.08, BUFFER = 0.1;              // forgiving jump: a few ms after the edge and a few before landing
+const speed = m => 50 + Math.min(50, m * 0.08); // px per second: 150 to 300 CSS px per second
+const DEBUG = false;                            // true = safe box (green), wide band (blue) and camera (red)
+
+// ---------- Screen ----------
+const stage = document.getElementById('stage'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+function fit(){ const s = Math.min(innerWidth, innerHeight) / W; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+document.addEventListener('contextmenu', e => e.preventDefault());
+const $ = id => document.getElementById(id);
+
+// ---------- Saving, vibration and sound ----------
+const STORE_KEY = 'run-lalo.v1';
+const load = () => { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) { return {}; } };
+const save = v => { try { localStorage.setItem(STORE_KEY, JSON.stringify(v)); } catch (e) {} };
+function vibrate(p){ if (!navigator.vibrate) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f, ms = 80, type = 'square', vol = 0.12, delay = 0, fEnd = 0){
+  const a = audio(); if (!a || G.muted) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (fEnd) o.frequency.exponentialRampToValueAtTime(fEnd, t + ms / 1000);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + ms / 1000 + 0.02);
+}
+const sfx = {
+  jump(){ tone(330, 110, 'square', 0.07, 0, 620); },
+  coin(){ tone(1175, 70, 'triangle', 0.16); tone(1760, 90, 'triangle', 0.1, 0.03); },
+  stomp(){ tone(220, 70, 'square', 0.1, 0, 520); tone(780, 60, 'triangle', 0.1, 0.06); },
+  block(){ tone(140, 70, 'square', 0.12, 0, 110); },
+  milestone(){ tone(660, 120, 'sine', 0.14); tone(880, 160, 'sine', 0.12, 0.1); },
+  die(){ tone(520, 140, 'square', 0.08, 0, 260); tone(300, 520, 'triangle', 0.16, 0.14, 70); },
+  start(){ tone(392, 90, 'square', 0.08); tone(523, 90, 'square', 0.08, 0.09); tone(784, 140, 'square', 0.08, 0.18); }
+};
+
+// ---------- Seeded random (same seed, same level: the tests rely on it) ----------
+function rng(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// ---------- Endless world, built in chunks ----------
+// Every chunk starts and ends on ground, and its widest gap comes from the jump physics at that speed.
+const SOLID = { g: true, spike: false };
+let M, h, G;
+const col = i => (i >= 0 && M.cols[i]) || SOLID;
+function newWorld(seed){ return { rnd: rng(seed), cols: [], plats: [], blocks: [], bugs: [], coins: [], gen: 0 }; }
+const put = (n, c) => { for (let i = 0; i < n; i++) M.cols[M.gen++] = c; };
+const ground = n => put(n, SOLID), pit = n => put(n, { g: false, spike: false }), spikes = n => put(n, { g: true, spike: true });
+const coin = (x, y) => M.coins.push({ x, y, taken: false });
+// Where an enemy will be t seconds from now, walking back and forth between min and max (used by the bot)
+function bugX(e, t){ const L = e.max - e.min; if (!t || L <= 0) return e.x;
+  const q = (((e.x - e.min) + e.vx * t) % (2 * L) + 2 * L) % (2 * L); return e.min + (q <= L ? q : 2 * L - q); }
+const bug = (c, c0, c1) => M.bugs.push({ x: c * T, y: GROUND - 16, vx: -12, min: c0 * T, max: c1 * T, alive: true, squashed: 0 });
+const platform = (c, n, y) => M.plats.push({ x: c * T, w: n * T, y });
+const block = (c, y, bonus) => M.blocks.push({ x: c * T, y, bonus, used: !bonus, bump: 0 });
+function pick(opts, r){ let s = 0; for (const o of opts) s += o[1]; let x = r() * s; for (const o of opts) { if ((x -= o[1]) < 0) return o[0]; } return opts[0][0]; }
+function generate(untilX){
+  while (M.gen * T < untilX) {
+    const c0 = M.gen, v = speed(c0), d = Math.min(1, c0 / 700), r = M.rnd;
+    if (c0 < 12) { ground(12 - c0); continue; }                    // flat start
+    // High jump: 0.73 s in the air. The widest gap uses 70 % of that reach.
+    const maxPit = Math.max(1, Math.min(d > 0.6 ? 3 : 2, Math.floor(0.7 * 0.733 * v / T)));
+    const opts = [['flat', 3], ['pit', 3], ['spikes', 2], ['bug', 2.5], ['blocks', 1.5], ['platform', 1.5]];
+    if (d > 0.25) opts.push(['platformPit', 2]);
+    if (d > 0.4) opts.push(['bugs', 2]);
+    switch (pick(opts, r)) {
+      case 'flat': { const n = 3 + Math.floor(r() * 3); ground(n);
+        if (r() < 0.5) for (let k = 0; k < 3; k++) coin((c0 + k) * T + 20, 86); break; }
+      case 'pit': { const g = 1 + Math.floor(r() * maxPit); ground(2); pit(g); ground(2);
+        for (let k = 0; k < 3; k++) coin((c0 + 2) * T + g * T * (k + 0.5) / 3 - 3, k === 1 ? 56 : 62); break; }
+      case 'spikes': { const a = maxPit >= 2 && r() < d ? 2 : 1; ground(3); spikes(a); ground(2); break; }
+      case 'bug': ground(6); bug(c0 + 3, c0 + 2, c0 + 5); break;
+      case 'blocks': ground(6); block(c0 + 2, 64, false); block(c0 + 3, 64, true); block(c0 + 4, 64, false); break;
+      case 'platform': { ground(7); platform(c0 + 2, 3, 80); for (let k = 0; k < 3; k++) coin((c0 + 2) * T + 8 + k * 14, 68);
+        if (d > 0.3 && r() < 0.5) bug(c0 + 4, c0 + 2, c0 + 6); break; }
+      case 'platformPit': { ground(2); pit(4); ground(2); platform(c0 + 3, 2, 80); coin((c0 + 3) * T + 6, 68); coin((c0 + 4) * T + 6, 68); break; }
+      // Two enemies with 4 free tiles between their patrols: there is always room to land between them.
+      case 'bugs': ground(12); bug(c0 + 3, c0 + 2, c0 + 4); bug(c0 + 9, c0 + 8, c0 + 10); break;
+    }
+  }
+}
+function prune(x){
+  const gone = o => (o.x + (o.w || 16)) < x;
+  for (const k of ['plats', 'blocks', 'bugs', 'coins']) M[k] = M[k].filter(o => !gone(o));
+}
+
+// ---------- Lalo's physics. sim = the bot's simulation: it never changes the world ----------
+function physics(h, hold, dt, v, sim){
+  const prevB = h.y + 16, prevT = h.y + 3;
+  h.vy = Math.min(h.vy + (hold && h.vy < 0 ? GRAV_HOLD : GRAV) * dt, V_MAX);
+  h.y += h.vy * dt;
+  if (!h.wall) h.x += v * dt;
+  const l = h.x + 3, r = h.x + 13;
+  let ev = null;
+  if (h.y + 3 < CEILING) { h.y = CEILING - 3; if (h.vy < 0) h.vy = 0; }
+  // Blocks: hit from below; from the side they push down too (never pass through).
+  for (const b of M.blocks) {
+    if (l >= b.x + 16 || r <= b.x || h.y + 16 <= b.y || h.y + 3 >= b.y + 16) continue;
+    if (prevB <= b.y + 0.01 && h.vy >= 0) continue;
+    h.y = b.y + 16 - 3;
+    if (h.vy < 0) { h.vy = 0; if (prevT >= b.y + 15.5) ev = { bump: b }; }
+  }
+  // Land on ground, a platform or a block
+  let land = null;
+  if (h.vy >= 0) {
+    const nextB = h.y + 16, crosses = s => prevB <= s + 0.01 && nextB >= s;
+    if (!h.wall && crosses(GROUND) && (col(Math.floor(l / T)).g || col(Math.floor((r - 0.01) / T)).g)) land = GROUND;
+    for (const p of M.plats) if (l < p.x + p.w && r > p.x && crosses(p.y) && (land === null || p.y < land)) land = p.y;
+    for (const b of M.blocks) if (l < b.x + 16 && r > b.x && crosses(b.y) && (land === null || b.y < land)) land = b.y;
+  }
+  const wasOnGround = h.onGround;
+  if (land !== null) { h.y = land - 16; h.vy = 0; h.onGround = true; h.support = land; h.coyote = COYOTE; }
+  else { h.onGround = false; h.coyote = wasOnGround ? COYOTE : Math.max(0, h.coyote - dt); }
+  // Pit wall: once below ground level, the far edge stops him
+  if (!h.wall && h.y + 16 > GROUND + 1 && col(Math.floor(r / T)).g) { h.wall = true; h.x = Math.floor(r / T) * T - 13; }
+  if (h.y > P + 4) return 'fall';
+  if (h.onGround && h.support === GROUND && col(Math.floor((h.x + 8) / T)).spike) return 'spikes';
+  // Ladybugs: landing on top squashes them; touching one from the side loses
+  for (const e of M.bugs) {
+    if (!e.alive || (sim && h.stomped && h.stomped.has(e))) continue;
+    const ex = sim ? bugX(e, h.simT) : e.x;
+    const margin = sim ? 2 : 0;                       // the bot keeps a 2 px side margin
+    if (l < ex + 14 + margin && r > ex + 2 - margin && h.y + 16 > e.y + 4 && h.y + 3 < e.y + 16) {
+      if (h.vy > 0 && prevB <= e.y + 8) {
+        h.vy = hold ? V_BOUNCE_HIGH : V_BOUNCE; h.onGround = false; ev = { stomp: e };
+        if (sim) { h.stomped = new Set(h.stomped || []); h.stomped.add(e); }
+      } else return 'bug';
+    }
+  }
+  return ev;
+}
+
+// ---------- Bot: finds a path that survives 2.5 s. Tests only (proves the level is fair) ----------
+const BOT_EVERY = 2;   // the bot decides every 2 frames, the same in its simulation and in the game
+const OPTIONS = [{ jump: false }, { jump: true, hold: 40 }, { jump: true, hold: 0 }, { jump: true, hold: 20 }, { jump: true, hold: 8 }];
+function plan(){
+  const dt = 1 / 60, HORIZON = 150, DEC = BOT_EVERY, memo = new Map();
+  const clone = o => ({ x: o.x, y: o.y, vy: o.vy, onGround: o.onGround, support: o.support, coyote: o.coyote, wall: o.wall, simT: o.simT || 0, stomped: o.stomped || null });
+  function run(hh, f, o){
+    if (o.jump) { hh.vy = V_JUMP; hh.onGround = false; hh.coyote = 0; }
+    let k = 0;
+    while (f < HORIZON) {
+      const ev = physics(hh, o.jump && k < o.hold, dt, speed(Math.floor((hh.x - G.x0) / T)), true); hh.simT += dt; k++; f++;
+      if (typeof ev === 'string') return null;
+      if (hh.onGround && k >= (o.jump ? 3 : DEC)) return [hh, f];
+    }
+    return [hh, f];
+  }
+  function survives(hh, f){
+    if (f >= HORIZON) return true;
+    const key = f * 1000 + Math.round(hh.y);
+    if (memo.has(key)) return memo.get(key);
+    let ok = false;
+    for (const o of OPTIONS) { const r = run(clone(hh), f, o); if (r && survives(r[0], r[1])) { ok = true; break; } }
+    memo.set(key, ok); return ok;
+  }
+  for (const o of OPTIONS) { const r = run(clone(h), 0, o); if (r && survives(r[0], r[1])) return o; }
+  return OPTIONS[1];
+}
+
+// ---------- Game state ----------
+const fingers = new Set();
+const saved = load();
+G = { state: 'start', best: saved.best || 0, coins: 0, buffer: 0, bot: false, botHold: 0, botWait: 0,
+      frozen: false, muted: false, dieT: 0, overAt: 0, count: 0, milestone: 0, shake: 0, peakY: 0, x0: 0, reason: '' };
+let particles = [];
+function reset(seed = (Math.random() * 1e9) | 0){
+  M = newWorld(seed);
+  h = { x: 2 * T, y: GROUND - 16, vy: 0, onGround: true, support: GROUND, coyote: 0, wall: false };
+  G.x0 = h.x; G.coins = 0; G.buffer = 0; G.botHold = 0; G.botWait = 0; G.milestone = 0; G.shake = 0; G.peakY = h.y; particles = [];
+  generate(h.x + 320);
+}
+const meters = () => Math.max(0, Math.floor((h.x - G.x0) / T));
+const holding = () => G.bot ? G.botHold > 0 : fingers.size > 0;
+function startRun(){ reset(G.seed ?? undefined); G.state = 'playing'; sfx.start(); drawHud(); }
+function jump(){
+  h.vy = V_JUMP; h.onGround = false; h.coyote = 0; G.buffer = 0; G.peakY = h.y; sfx.jump();
+  for (let i = 0; i < 4; i++) particles.push({ x: h.x + 6 + i * 2, y: GROUND - 1, vx: -20 + i * 12, vy: -8, life: 0.3, age: 0, c: '#f0dcb8' });
+}
+function die(reason){
+  G.state = 'dying'; G.dieT = 0.9; G.reason = reason; G.shake = 0.25; sfx.die(); vibrate([30, 40, 30]);
+  for (let i = 0; i < 18; i++) particles.push({ x: h.x + 4 + Math.random() * 8, y: h.y + 4 + Math.random() * 10,
+    vx: (Math.random() - 0.5) * 30, vy: -20 - Math.random() * 40, life: 0.7 + Math.random() * 0.5, age: 0, c: i % 3 ? '#ffffff' : '#ffd23f' });
+}
+function finish(){
+  G.state = 'over'; G.overAt = performance.now();
+  const m = meters(); G.newBest = m > G.best;
+  if (G.newBest) { G.best = m; save({ best: m }); }
+  drawHud();
+}
+
+function update(dt){
+  if (G.frozen) return;
+  for (const p of particles) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; }
+  particles = particles.filter(p => p.age < p.life);
+  G.shake = Math.max(0, G.shake - dt);
+  if (G.state === 'paused') { if (!document.hidden) { G.count -= dt; if (G.count <= 0) G.state = 'playing'; drawHud(); } return; }
+  if (G.state === 'dying') { G.dieT -= dt; if (G.dieT <= 0) finish(); return; }
+  if (G.state !== 'playing') return;
+  const v = speed(meters());
+  if (G.bot && h.onGround && G.botWait-- <= 0) { const o = plan(); if (o.jump) { G.buffer = BUFFER; G.botHold = o.hold; } else G.botWait = BOT_EVERY - 1; }
+  G.buffer = Math.max(0, G.buffer - dt);
+  if (G.buffer > 0 && (h.onGround || h.coyote > 0)) jump();
+  const ev = physics(h, holding(), dt, v, false);
+  if (G.botHold > 0) G.botHold--;
+  G.peakY = Math.min(G.peakY, h.y);
+  if (typeof ev === 'string') return die(ev);
+  if (ev && ev.stomp) { ev.stomp.alive = false; ev.stomp.squashed = 0.5; sfx.stomp(); vibrate(15); puff(ev.stomp.x + 8, ev.stomp.y + 12, 8); }
+  if (ev && ev.bump) { const b = ev.bump; b.bump = 0.15;
+    if (b.bonus && !b.used) { b.used = true; G.coins++; sfx.coin(); particles.push({ x: b.x + 4, y: b.y - 8, vx: 0, vy: -50, life: 0.4, age: 0, coin: true }); }
+    else sfx.block();
+    vibrate(10); }
+  for (const b of M.blocks) b.bump = Math.max(0, b.bump - dt);
+  const l = h.x + 3, r = h.x + 13, t = h.y + 3, bt = h.y + 16;
+  for (const c of M.coins) if (!c.taken && l < c.x + 7 && r > c.x && t < c.y + 7 && bt > c.y) {
+    c.taken = true; G.coins++; sfx.coin();
+    for (let i = 0; i < 4; i++) particles.push({ x: c.x + 3, y: c.y + 3, vx: (i % 2 ? 1 : -1) * 30, vy: (i < 2 ? 1 : -1) * 30, life: 0.25, age: 0, c: '#ffd23f' });
+  }
+  for (const e of M.bugs) {
+    if (e.alive) { e.x += e.vx * dt; if (e.x < e.min || e.x > e.max) { e.vx = -e.vx; e.x = Math.max(e.min, Math.min(e.max, e.x)); } }
+    else e.squashed = Math.max(0, e.squashed - dt);
+  }
+  if (h.onGround && Math.random() < dt * 6) particles.push({ x: h.x + 4, y: GROUND - 1, vx: -25, vy: -6, life: 0.25, age: 0, c: '#f0dcb8' });
+  generate(h.x + 320); prune(h.x - HX - 32);
+  const m = meters();
+  if (Math.floor(m / 100) > G.milestone) { G.milestone = Math.floor(m / 100); sfx.milestone(); vibrate(8); $('meters').classList.add('milestone'); setTimeout(() => $('meters').classList.remove('milestone'), 220); }
+  drawHud();
+}
+function puff(x, y, n){ for (let i = 0; i < n; i++) particles.push({ x: x + (Math.random() - 0.5) * 10, y, vx: (Math.random() - 0.5) * 20, vy: -20 - Math.random() * 25, life: 0.5, age: 0, c: '#ffffff' }); }
+
+// ---------- HUD (DOM: sharp and measurable) ----------
+let prevHud = '';
+function drawHud(){
+  const e = G.state, m = h ? meters() : 0;
+  const key = [e, m, G.coins, Math.ceil(G.count), G.best].join('|');
+  if (key === prevHud) return; prevHud = key;
+  const set = (id, txt, visible = true) => { const el = $(id); el.innerHTML = txt; el.classList.toggle('hidden', !visible || !txt); };
+  $('coins').classList.toggle('hidden', e === 'start');
+  $('coins').querySelector('span').textContent = G.coins;
+  $('meters').style.fontSize = e === 'start' ? '22px' : ''; $('meters').style.fontWeight = e === 'start' ? '600' : '';
+  $('title').style.cssText = e === 'paused' ? 'font-size:96px;line-height:100px' : '';
+  $('message').className = (e === 'start' || e === 'over') ? 'blink' : '';
+  if (e === 'start') {
+    set('meters', G.best ? `Best ${G.best} m` : '');
+    set('title', 'Run, Lalo'); set('detail', 'Tap to jump<br>Hold to jump higher'); set('message', 'Tap to start');
+  } else if (e === 'over') {
+    set('meters', `${m} m`); set('title', 'Ouch!');
+    set('detail', G.newBest && m > 0 ? 'New best!' : `Best ${G.best} m`); set('message', 'Tap to play again');
+  } else if (e === 'paused') {
+    set('meters', `${m} m`); set('title', Math.max(1, Math.ceil(G.count))); set('detail', ''); set('message', 'Back in…');
+  } else { set('meters', `${m} m`); set('title', ''); set('detail', ''); set('message', ''); }
+}
+
+// ---------- Control: one finger. Tap = jump (on pointerdown); hold = higher ----------
+stage.addEventListener('pointerdown', e => {
+  e.preventDefault(); audio(); fingers.clear(); fingers.add(e.pointerId);   // one finger: a lost pointerup never leaves it 'held'
+  if (G.state === 'start') return startRun();                  // the tap that starts the run is not a jump
+  if (G.state === 'over') { if (performance.now() - G.overAt > 500) startRun(); return; }
+  if (G.state === 'playing') G.buffer = BUFFER;
+});
+const release = e => fingers.delete(e.pointerId);
+addEventListener('pointerup', release); addEventListener('pointercancel', release);
+addEventListener('blur', () => fingers.clear());
+
+// Pause when the Space is hidden; on return, count 3, 2, 1.
+function onHide(){ fingers.clear(); if (G.state === 'playing') { G.state = 'paused'; G.count = 3; drawHud(); } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) onHide(); });
+addEventListener('pagehide', onHide);
+
+// ---------- Pixel art: sprites from text, drawn on whole pixels ----------
+function sprite(rows, pal){
+  const c = document.createElement('canvas'); c.width = rows[0].length; c.height = rows.length;
+  const x = c.getContext('2d');
+  rows.forEach((f, j) => { if (f.length !== c.width) console.error('sprite: row length mismatch', j, f);
+    [...f].forEach((ch, i) => { if (ch !== '.') { x.fillStyle = pal[ch]; x.fillRect(i, j, 1, 1); } }); });
+  return c;
+}
+// Lalo: an explorer in a safari helmet, orange shirt and navy pants
+const PAL_L = { h: '#e8c27a', H: '#a8793a', s: '#f2b58a', k: '#1b1b2a', o: '#ff8c2b', O: '#d9661a', n: '#2b3a67', b: '#5a3a1e' };
+const LALO = [
+  "......hhhh......", "....hhhhhhhh....", "....hhhhhhhh....", "...HHHHHHHHHHH..",
+  ".....sssssss....", ".....sssssks....", ".....sssssss....", "......ssss......",
+  "....oooooooo....", "...sOooooooos...", "...sOooooooos...", "....oooooooo....",
+  "....nnnnnnnn....", "....nnnnnnnn...."];
+const FEET = { a: ["...bb....bb.....", "..bbb.....bbb..."], b: [".....bb.bb......", ".....bbbbbb....."], air: ["....bb...bbb....", "................"] };
+const lalo = feet => sprite([...LALO, ...FEET[feet]], PAL_L);
+const SPR = { runA: lalo('a'), runB: lalo('b'), air: lalo('air') };
+// Ladybug: the walking enemy; land on it to squash it
+const PAL_E = { r: '#e8382f', l: '#ff9a8a', k: '#141414', K: '#141414', w: '#ffffff' };
+const LADYBUG = [
+  "................", "................", "................", "................", "................",
+  "......rrrr......", "....rrllrrrr....", "...rrrkrrrrkr...", "..KKrrrrrkrrrr..", ".KwKrrrrrrrrkr..",
+  ".KKKrrkrrrrrrr..", "..KKrrrrrrkrr...", "...rrrrrrrrrr...", "....kkkkkkkk...."];
+SPR.bugA = sprite([...LADYBUG, "....k..k..k.....", "...k..k..k......"], PAL_E);
+SPR.bugB = sprite([...LADYBUG, "....k..k..k.....", ".....k..k..k...."], PAL_E);
+// Spinning coin
+const PAL_M = { y: '#c98a14', Y: '#ffd23f', w: '#fff6c0' };
+SPR.coinA = sprite(["..yy..", ".yYYy.", "yYwYYy", "yYwYYy", "yYwYYy", "yYwYYy", ".yYYy.", "..yy.."], PAL_M);
+SPR.coinB = sprite(["..yy..", "..yY..", "..wY..", "..wY..", "..wY..", "..wY..", "..yY..", "..yy.."], PAL_M);
+function smallCanvas(w, hh, draw){ const c = document.createElement('canvas'); c.width = w; c.height = hh; draw(c.getContext('2d')); return c; }
+const r1 = (x, c, a, b, w, hh) => { x.fillStyle = c; x.fillRect(a, b, w, hh); };
+// Ground: grass on top, dirt with pebbles
+SPR.ground = smallCanvas(16, 16, x => {
+  r1(x, '#c27a3e', 0, 0, 16, 16);
+  for (const [a, b] of [[3, 8], [10, 11], [6, 13], [12, 6], [0, 11]]) { r1(x, '#e0a060', a, b, 2, 1); r1(x, '#9a5a2a', a, b + 1, 2, 1); }
+  r1(x, '#59c94f', 0, 0, 16, 4); r1(x, '#9be86a', 0, 0, 16, 1); r1(x, '#2f8a35', 0, 3, 16, 1);
+  for (const a of [1, 4, 9, 12]) r1(x, '#2f8a35', a, 4, 1, 1);
+  for (const a of [2, 6, 11, 14]) r1(x, '#9be86a', a, 1, 1, 1);
+});
+// Floating platform: a grass island
+SPR.platform = smallCanvas(16, 6, x => {
+  r1(x, '#c27a3e', 0, 0, 16, 6); r1(x, '#9a5a2a', 0, 5, 16, 1);
+  r1(x, '#59c94f', 0, 0, 16, 3); r1(x, '#9be86a', 0, 0, 16, 1); r1(x, '#2f8a35', 0, 2, 16, 1);
+  r1(x, '#e0a060', 5, 3, 2, 1); r1(x, '#e0a060', 11, 4, 2, 1);
+});
+// Brick (solid) and a golden bonus block with a 4-point sparkle (hit it from below)
+SPR.brick = smallCanvas(16, 16, x => {
+  r1(x, '#c8502c', 0, 0, 16, 16); r1(x, '#ec7a4c', 0, 0, 16, 1);
+  for (const yy of [4, 9, 15]) r1(x, '#6e2a12', 0, yy, 16, 1);
+  for (const [a, b, hh] of [[7, 0, 4], [15, 0, 4], [3, 5, 4], [11, 5, 4], [7, 10, 5], [15, 10, 5]]) r1(x, '#6e2a12', a, b, 1, hh);
+});
+function bonusBlock(used, shine){
+  return smallCanvas(16, 16, x => {
+    const [base, light, shadow] = used ? ['#9a6a3a', '#b8874f', '#5e3c1c'] : ['#f2b632', '#ffe27a', '#a86f10'];
+    r1(x, base, 0, 0, 16, 16); r1(x, light, 0, 0, 16, 1); r1(x, light, 0, 0, 1, 16); r1(x, shadow, 0, 15, 16, 1); r1(x, shadow, 15, 0, 1, 16);
+    for (const [a, b] of [[2, 2], [13, 2], [2, 13], [13, 13]]) r1(x, shadow, a, b, 1, 1);
+    if (!used) {
+      for (const [a, b, w, hh] of [[8, 5, 2, 8], [5, 8, 8, 2], [7, 7, 4, 4]]) r1(x, shadow, a, b, w, hh);
+      const c = shine ? '#ffffff' : '#fff3b0';
+      for (const [a, b, w, hh] of [[7, 4, 2, 8], [4, 7, 8, 2], [6, 6, 4, 4]]) r1(x, c, a, b, w, hh);
+    }
+  });
+}
+SPR.bonusA = bonusBlock(false, false); SPR.bonusB = bonusBlock(false, true); SPR.used = bonusBlock(true);
+// Spikes: two gray points on the grass
+SPR.spikes = smallCanvas(16, 7, x => {
+  for (const o of [0, 8]) for (let j = 0; j < 7; j++) {
+    const w = 2 + Math.floor(j / 2) * 2, a = o + 4 - w / 2;
+    r1(x, '#e6e9ef', a, j, w / 2, 1); r1(x, '#9aa3b5', a + w / 2, j, w / 2, 1);
+  }
+});
+// Background: sky, clouds and two layers of hills with parallax
+const CLOUD = smallCanvas(26, 12, x => {
+  for (const [cx, cy, r] of [[7, 7, 5], [13, 5, 6], [19, 7, 5]]) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++)
+    if (i * i + j * j <= r * r) r1(x, cy + j >= 9 ? '#d7ecff' : '#ffffff', cx + i, cy + j, 1, 1);
+});
+const hash = k => { const v = Math.sin(k * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+const hillFar = x => 80 + Math.round(9 * Math.sin(x * 0.035) + 4 * Math.sin(x * 0.09 + 1));
+const hillNear = x => 98 + Math.round(4 * Math.sin(x * 0.08) + 3 * Math.sin(x * 0.19 + 2));
+
+function draw(now){
+  const t = now / 1000, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const camI = Math.floor(h.x - HX);
+  const sx = G.shake > 0 && !still ? Math.round(Math.sin(t * 90) * 1.5) : 0;
+  ctx.setTransform(1, 0, 0, 1, sx, 0);
+  r1(ctx, '#6fb6ff', -2, 0, P + 4, P);
+  const nc = Math.floor(camI * 0.15);
+  for (let k = Math.floor(nc / 70) - 1; k <= Math.floor(nc / 70) + 3; k++) ctx.drawImage(CLOUD, k * 70 + Math.floor(hash(k) * 30) - nc, 42 + Math.floor(hash(k + 9) * 12));
+  const f1 = Math.floor(camI * 0.3), f2 = Math.floor(camI * 0.6);
+  for (let x = 0; x < P; x++) { const y = hillFar(f1 + x); r1(ctx, '#3fae5a', x, y, 1, GROUND - y); r1(ctx, '#2b8a43', x, y, 1, 1); }
+  for (let x = 0; x < P; x++) { const y = hillNear(f2 + x); r1(ctx, '#4cc25e', x, y, 1, GROUND - y); r1(ctx, '#2f8a35', x, y, 1, 1); }
+  // ground, pits and spikes
+  const c0 = Math.floor(camI / T);
+  for (let c = c0; c <= c0 + 11; c++) {
+    const k = col(c), x = c * T - camI;
+    if (!k.g) continue;
+    ctx.drawImage(SPR.ground, x, GROUND);
+    r1(ctx, '#8a5026', x, GROUND + 16, T, P - GROUND - 16);
+    if (k.spike) ctx.drawImage(SPR.spikes, x, GROUND - 7);
+    if (!col(c - 1).g) r1(ctx, '#6e3f1e', x, GROUND + 4, 1, P - GROUND - 4);
+    if (!col(c + 1).g) r1(ctx, '#6e3f1e', x + 15, GROUND + 4, 1, P - GROUND - 4);
+  }
+  for (const p of M.plats) for (let i = 0; i < p.w; i += T) ctx.drawImage(SPR.platform, p.x + i - camI, p.y);
+  for (const b of M.blocks) ctx.drawImage(!b.bonus ? SPR.brick : b.used ? SPR.used : (Math.floor(t * 3) % 2 && !still ? SPR.bonusB : SPR.bonusA), b.x - camI, b.y - (b.bump > 0 ? 2 : 0));
+  for (const c of M.coins) if (!c.taken) ctx.drawImage((Math.floor(t * 4 + c.x * 0.1) % 4 === 0 && !still) ? SPR.coinB : SPR.coinA, Math.floor(c.x) - camI, c.y - 1);
+  for (const e of M.bugs) {
+    const x = Math.floor(e.x) - camI;
+    if (e.alive) ctx.drawImage(Math.floor(t * 4) % 2 ? SPR.bugA : SPR.bugB, x, e.y);
+    else if (e.squashed > 0) { r1(ctx, '#141414', x + 3, e.y + 13, 10, 3); r1(ctx, '#e8382f', x + 4, e.y + 12, 8, 2); }
+  }
+  // Lalo
+  if (G.state !== 'over' && !(G.state === 'dying' && G.dieT < 0.6)) {
+    const grounded = h.onGround || G.state === 'start';
+    const spr = !grounded ? SPR.air : (Math.floor(t * 10) % 2 ? SPR.runA : SPR.runB);
+    if (!(G.state === 'dying' && Math.floor(t * 20) % 2)) ctx.drawImage(spr, Math.floor(h.x) - camI, Math.round(h.y));
+  }
+  for (const p of particles) {
+    const x = Math.floor(p.x) - camI, y = Math.floor(p.y);
+    if (p.coin) ctx.drawImage(SPR.coinA, x, y); else r1(ctx, p.c, x, y, 1, 1);
+  }
+  if (DEBUG) {
+    ctx.strokeStyle = '#3f3'; ctx.lineWidth = 1; ctx.strokeRect(16.5, 16.5, 127, 127);
+    ctx.strokeStyle = '#39f'; ctx.strokeRect(0.5, 48.5, 159, 63);
+    ctx.strokeStyle = '#f44'; ctx.strokeRect(58.5, 0.5, 42, 21);
+  }
+}
+
+// ---------- Loop: fixed 60 Hz logic, drawing with requestAnimationFrame ----------
+const DT = 1 / 60; let acc = 0, last = performance.now();
+function frame(now){
+  acc += Math.min(0.25, (now - last) / 1000); last = now;
+  while (acc >= DT) { update(DT); acc -= DT; }
+  draw(now); requestAnimationFrame(frame);
+}
+reset(); drawHud(); requestAnimationFrame(frame);
+
+// ---------- For the checker (check.py --states start,playing,top,paused,over) and the tests ----------
+function simulate(n){ for (let i = 0; i < n && G.state === 'playing'; i++) update(DT); return window.charm.data(); }
+window.charm = {
+  pages: 1, go(){},
+  data(){ return { state: G.state, meters: meters(), coins: G.coins, x: h.x, y: h.y, vy: h.vy, onGround: h.onGround, peakY: G.peakY, best: G.best }; },
+  seed(n){ G.seed = n; },
+  bot(on){ G.bot = !!on; G.muted = !!on; },
+  start(){ G.frozen = false; startRun(); },
+  simulate,
+  state(e){
+    G.frozen = false; G.seed = 11; G.muted = true;
+    if (e === 'start') { G.state = 'start'; reset(11); }
+    if (e === 'playing' || e === 'paused' || e === 'over') { startRun(); G.bot = true; simulate(e === 'playing' ? 610 : 400); G.bot = false; }
+    if (e === 'paused') onHide(), (G.count = 2.4);
+    if (e === 'over') { die('bug'); G.dieT = 0; update(DT); }
+    if (e === 'top') {                                        // high jump from the highest platform: the head touches the ceiling
+      startRun(); M.plats.push({ x: Math.floor(h.x / T) * T - T, w: 4 * T, y: 80 }); h.y = 80 - 16; h.onGround = true; h.support = 80;
+      G.bot = true; G.botHold = 60; jump(); for (let i = 0; i < 60 && h.vy <= 0; i++) update(DT); G.bot = false;
+    }
+    G.frozen = true; G.muted = false; prevHud = ''; drawHud();
+  }
+};
+</script>
+</body>
+</html>
