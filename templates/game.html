@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Pulse</title>
+<style>
+/* Game template for the Muse Charm, 480 x 480 CSS px. Rules: ~/.claude/skills/muse-charm/charm-spec.md
+   - The game fills the screen. Never draw a device inside the device.
+   - Control: tap anywhere, on pointerdown.
+   - The HUD is DOM on top of the canvas: crisp text, and the checker can measure it. */
+:root{color-scheme:dark only;--ink:#f5f4ee;--muted:#cfccc2;--accent:#ff9a4d;--font:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:#000;transform:translate(-50%,-50%)}
+#canvas{position:absolute;left:0;top:0;width:480px;height:480px}
+#hud{position:absolute;inset:0;pointer-events:none;font-family:var(--font);color:var(--ink);text-align:center}
+#score{position:absolute;left:90px;width:300px;top:184px;font:700 96px/112px var(--font);font-variant-numeric:tabular-nums}
+#message{position:absolute;left:120px;width:240px;top:300px;font:600 22px/28px var(--font);color:var(--muted)}
+#best{position:absolute;left:140px;width:200px;top:388px;font:500 22px/28px var(--font);color:var(--muted);font-variant-numeric:tabular-nums}
+.blink{animation:blink 1.1s steps(2,start) infinite}
+@keyframes blink{to{visibility:hidden}}
+@media (prefers-reduced-motion:reduce){.blink{animation:none}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="canvas"></canvas>
+  <div id="hud">
+    <div id="score">PULSE</div>
+    <div id="message" class="blink">Tap to start</div>
+    <div id="best"></div>
+  </div>
+</div>
+
+<script>
+// ---------- Screen config (charm-spec.md, section 2) ----------
+const W = 480, SAFE = { x0: 48, y0: 48, x1: 432, y1: 432 }, CAMERA = { x0: 176, y0: 0, x1: 304, y1: 64 }, BAND = { y0: 144, y1: 336 };
+const DEBUG = false; // true = draws the safe box (green), band (blue) and camera (red)
+// Pixel art: this demo is vector. For real pixel art, draw on an internal 160 x 160 canvas using only
+// integer-coordinate rectangles (no antialiased arcs) and scale it 3x with
+// image-rendering: pixelated. That is the Pixo Run recipe: ~/.claude/skills/muse-charm/refs/prompt-pixo-run.md
+
+// ---------- Screen ----------
+const stage = document.getElementById('stage'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / W; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+function resize(){
+  const k = Math.max(1, devicePixelRatio || 1);
+  canvas.width = Math.round(W * k); canvas.height = Math.round(W * k);
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+}
+addEventListener('resize', fit); fit(); resize();
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- Storage, vibration and sound ----------
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+function vibrate(p){ if (!navigator.vibrate) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f, ms = 80, type = 'square', vol = 0.18){
+  const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime;
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + ms / 1000 + 0.02);
+}
+
+// ---------- The game: a dot circles the ring; tap when it crosses the gate ----------
+const C = { x: 240, y: 240 }, R = 150, TAU = Math.PI * 2;
+const hud = { score: document.getElementById('score'), message: document.getElementById('message'), best: document.getElementById('best') };
+let state = 'start';             // start | playing | over | paused
+let points = 0, best = load('best', 0);
+let ang = -Math.PI / 2, speed = 2.1; // rad/s
+let gate = { a: 0, w: 1 }, inGate = false, overAt = 0, countdown = 0, flash = 0;
+
+const norm = a => ((a % TAU) + TAU) % TAU;
+const atGate = a => norm(a - gate.a) <= gate.w;
+function newGate(){
+  gate.w = Math.max(0.34, 0.95 - points * 0.035);
+  gate.a = norm(ang + Math.PI * 0.55 + Math.random() * Math.PI * 0.9);
+  inGate = false;
+}
+function paintHud(){
+  if (state === 'start') { hud.score.textContent = 'PULSE'; hud.score.style.fontSize = '64px'; hud.message.textContent = 'Tap to start'; hud.message.className = 'blink'; }
+  if (state === 'playing') { hud.score.textContent = points; hud.score.style.fontSize = '96px'; hud.message.textContent = ''; }
+  if (state === 'over') { hud.score.textContent = points; hud.score.style.fontSize = '96px'; hud.message.textContent = 'Tap to play again'; hud.message.className = 'blink'; }
+  if (state === 'paused') { hud.score.textContent = Math.ceil(countdown); hud.score.style.fontSize = '96px'; hud.message.textContent = 'Resuming in...'; hud.message.className = ''; }
+  hud.best.textContent = best ? `Best ${best}` : '';
+}
+function begin(){ points = 0; speed = 2.1; ang = -Math.PI / 2; newGate(); state = 'playing'; paintHud(); tone(520, 70); }
+function lose(){
+  state = 'over'; overAt = performance.now();
+  if (points > best) { best = points; save('best', best); }
+  vibrate([30, 40, 30]); tone(140, 260, 'sawtooth', 0.2); paintHud();
+}
+function hit(){
+  points++; speed = Math.min(6.5, speed * 1.06); flash = 1;
+  vibrate(12); tone(440 + points * 18, 70); newGate(); paintHud();
+}
+
+// Tap anywhere, on pointerdown (never click).
+stage.addEventListener('pointerdown', e => {
+  e.preventDefault(); audio();
+  if (state === 'start') return begin();
+  if (state === 'over') { if (performance.now() - overAt > 500) begin(); return; } // avoids restarting on a late tap
+  if (state === 'playing') { atGate(ang) ? hit() : lose(); }
+});
+
+// Pause when the Space stops being visible; on return, count 3, 2, 1.
+let previous = 'start';
+function hide(){ if (state === 'playing') { previous = state; state = 'paused'; countdown = 3; paintHud(); } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
+addEventListener('pagehide', hide);
+
+// ---------- Loop: logic at a fixed 60 Hz, drawing with requestAnimationFrame ----------
+const DT = 1 / 60; let acc = 0, last = performance.now();
+function update(dt){
+  if (state === 'paused' && !document.hidden) { countdown -= dt; if (countdown <= 0) { state = previous; } paintHud(); return; }
+  if (state !== 'playing') { ang += dt * 0.8; return; }
+  ang = norm(ang + speed * dt);
+  const now = atGate(ang);
+  if (inGate && !now) return lose(); // went through the gate without a tap
+  inGate = now;
+  flash = Math.max(0, flash - dt * 3);
+}
+function draw(){
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, W);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#2a2a2a'; ctx.lineWidth = 14; ctx.beginPath(); ctx.arc(C.x, C.y, R, 0, TAU); ctx.stroke();
+  if (state === 'playing' || state === 'paused') {
+    ctx.strokeStyle = flash ? `rgba(255,255,255,${0.4 + flash * 0.6})` : getComputedStyle(document.documentElement).getPropertyValue('--accent');
+    ctx.lineWidth = 26; ctx.beginPath(); ctx.arc(C.x, C.y, R, gate.a, gate.a + gate.w); ctx.stroke();
+  }
+  const px = C.x + Math.cos(ang) * R, py = C.y + Math.sin(ang) * R;
+  ctx.fillStyle = '#f5f4ee'; ctx.beginPath(); ctx.arc(px, py, 16, 0, TAU); ctx.fill();
+  if (DEBUG) {
+    ctx.lineWidth = 1; ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = '#3f3'; ctx.strokeRect(SAFE.x0, SAFE.y0, SAFE.x1 - SAFE.x0, SAFE.y1 - SAFE.y0);
+    ctx.strokeStyle = '#39f'; ctx.strokeRect(0, BAND.y0, W, BAND.y1 - BAND.y0);
+    ctx.strokeStyle = '#f44'; ctx.strokeRect(CAMERA.x0, CAMERA.y0, CAMERA.x1 - CAMERA.x0, CAMERA.y1 - CAMERA.y0);
+    ctx.setLineDash([]);
+  }
+}
+function frame(t){
+  acc += Math.min(0.25, (t - last) / 1000); last = t;
+  while (acc >= DT) { update(DT); acc -= DT; }
+  draw(); requestAnimationFrame(frame);
+}
+paintHud(); requestAnimationFrame(frame);
+// For the checker: check.py --states playing,over captures each state.
+window.charm = { pages: 1, go(){},
+  state(s){ if (s === 'playing') { begin(); ang = norm(gate.a - 0.6); }
+            if (s === 'over') { begin(); points = 7; lose(); } } };
+</script>
+</body>
+</html>

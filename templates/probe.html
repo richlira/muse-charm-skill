@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Charm Probe</title>
+<style>
+/* Probe: open it once on the Charm and take a photo of each page.
+   Answers section 7 of charm-spec.md: viewport, swipe, system chrome, scale in mm and touch. */
+:root{color-scheme:dark only;--ink:#f5f4ee;--muted:#cfccc2;--ok:#4ade80;--no:#ff6b6b;--accent:#ff9a4d;--font:system-ui,Roboto,Arial,sans-serif}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:var(--font);color:var(--ink)}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:#000;transform:translate(-50%,-50%)}
+#track{position:absolute;left:0;top:0;height:480px;display:flex;touch-action:none}
+.page{position:relative;flex:0 0 480px;width:480px;height:480px}
+#title{position:absolute;left:80px;width:90px;top:28px;height:32px;font:600 22px/32px var(--font);text-align:right;z-index:5}
+#dots{position:absolute;left:316px;top:40px;display:flex;gap:8px;z-index:5}
+#dots i{width:8px;height:8px;border-radius:4px;background:var(--muted);opacity:.45}
+#dots i.on{width:22px;opacity:1;background:var(--accent)}
+/* Edge marks: if the system draws on top of the Space, they get covered. */
+.mark{position:absolute;background:#1d4ed8;z-index:1}
+.mark.bottom{left:144px;width:192px;top:448px;height:32px}
+.tag{position:absolute;font:600 16px/1 var(--font);color:#bcd2ff;z-index:2}
+.info{position:absolute;left:56px;width:368px;top:76px;font:500 22px/34px var(--font);font-variant-numeric:tabular-nums}
+.info b{font-weight:700;color:var(--accent)}
+#ruler{position:absolute;left:174px;top:300px;width:133px;height:18px;background:var(--ink)}
+.note{position:absolute;left:64px;width:352px;font:500 18px/1.3 var(--font);color:var(--muted);text-align:center}
+.next{position:absolute;left:140px;width:200px;top:356px;height:64px;border:0;border-radius:20px;background:#262626;color:var(--ink);font:600 22px/1 var(--font)}
+.target{position:absolute;border:0;border-radius:12px;background:var(--accent);color:#000;font:700 16px/1 var(--font)}
+#log{position:absolute;left:56px;width:368px;top:236px;height:100px;font:600 22px/1.4 var(--font);text-align:center;color:var(--ink)}
+.list{position:absolute;left:56px;width:368px;top:76px;height:272px;overflow-y:auto;touch-action:pan-y;font:500 20px/32px var(--font)}
+.list div{display:flex;justify-content:space-between}
+.yes{color:var(--ok)} .no{color:var(--no)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="track">
+    <section class="page" data-name="Size">
+      <div class="mark bottom"></div><div class="tag" data-chrome style="left:206px;top:456px">BOTTOM</div>
+      <div class="info" id="measures"></div>
+      <div id="ruler"></div>
+      <div class="note" style="top:328px">This bar should measure 1 cm</div>
+      <button class="next" style="top:376px;height:56px">Next</button>
+    </section>
+    <section class="page" data-name="Touch">
+      <button class="target" style="left:72px;top:96px;width:48px;height:48px">48</button>
+      <button class="target" style="left:150px;top:88px;width:64px;height:64px">64</button>
+      <button class="target" style="left:246px;top:72px;width:96px;height:96px">96</button>
+      <div class="note" style="top:184px">Tap each one. Swipe sideways.</div>
+      <div id="log">No gestures yet</div>
+      <button class="next">Next</button>
+    </section>
+    <section class="page" data-name="APIs">
+      <div class="list" id="apis"></div>
+      <button class="next">Back to start</button>
+    </section>
+  </div>
+  <div class="mark" style="left:0;top:0;width:176px;height:64px"></div>
+  <div class="mark" style="left:304px;top:0;width:176px;height:64px"></div>
+  <div id="title" data-chrome></div>
+  <div id="dots" data-chrome></div>
+</div>
+<script>
+const stage = document.getElementById('stage');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / 480; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+const scale = () => stage.getBoundingClientRect().width / 480;
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// Measurements
+const ua = navigator.userAgent || '';
+const probe = document.createElement('div');
+probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)';
+document.body.appendChild(probe);
+const cs = getComputedStyle(probe), safeArea = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(v => parseInt(v) || 0).join(' / ');
+probe.remove();
+document.getElementById('measures').innerHTML = [
+  ['Viewport', `${innerWidth} x ${innerHeight}`],
+  ['DPR', (devicePixelRatio || 1).toFixed(3)],
+  ['Screen', `${screen.width} x ${screen.height}`],
+  ['UA Charm', /Muse Charm/i.test(ua) ? 'yes' : 'no'],
+  ['Theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'],
+  ['Touch points', String(navigator.maxTouchPoints || 0)],
+].map(([k, v]) => `<div>${k}: <b>${v}</b></div>`).join('');
+
+// Touch: tap, double tap, long-press and swipe
+const log = document.getElementById('log'); let lastTap = 0, longTimer = 0, isLong = false;
+const note = t => { log.textContent = t; try { navigator.vibrate && navigator.vibrate(10); } catch (e) {} };
+document.querySelectorAll('.target').forEach(b => {
+  b.addEventListener('pointerdown', () => { isLong = false; clearTimeout(longTimer); longTimer = setTimeout(() => { isLong = true; note(`Long-press on ${b.textContent} px`); }, 650); });
+  b.addEventListener('pointerup', () => { clearTimeout(longTimer); if (isLong) return;
+    const now = performance.now(); note((now - lastTap < 320 ? 'Double tap' : 'Tap') + ` on ${b.textContent} px`); lastTap = now; });
+  b.addEventListener('pointercancel', () => clearTimeout(longTimer));
+});
+
+// APIs
+const has = v => { try { return !!v(); } catch (e) { return false; } };
+const gl = has(() => document.createElement('canvas').getContext('webgl'));
+let ls = false; try { localStorage.setItem('_t', '1'); localStorage.removeItem('_t'); ls = true; } catch (e) {}
+const rows = [
+  ['Accelerometer', has(() => window.Accelerometer)], ['Gyroscope', has(() => window.Gyroscope)],
+  ['Orientation', has(() => window.AbsoluteOrientationSensor || window.RelativeOrientationSensor)],
+  ['Magnetometer', has(() => window.Magnetometer)], ['vibrate', has(() => navigator.vibrate)],
+  ['getBattery', has(() => navigator.getBattery)], ['AudioContext', has(() => window.AudioContext || window.webkitAudioContext)],
+  ['WebGL', gl], ['localStorage', ls], ['getUserMedia', has(() => navigator.mediaDevices && navigator.mediaDevices.getUserMedia)],
+  ['geolocation', has(() => navigator.geolocation)], ['PointerEvent', has(() => window.PointerEvent)],
+];
+document.getElementById('apis').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><span class="${v ? 'yes' : 'no'}">${v ? 'yes' : 'no'}</span></div>`).join('')
+  + `<div><span>safe-area t/r/b/l</span><span>${safeArea}</span></div>`
+  + `<div style="font-size:16px;line-height:22px;margin-top:8px;word-break:break-all">${ua.replace(/</g, '')}</div>`;
+
+// Pager: swipe and also a button, in case the system keeps the swipe.
+const track = document.getElementById('track'), pages = [...track.children];
+const title = document.getElementById('title'), dots = document.getElementById('dots');
+pages.forEach(() => dots.appendChild(document.createElement('i')));
+let current = 0;
+function go(i, animate = true){ current = (i + pages.length) % pages.length;
+  track.style.transition = animate ? 'transform .24s ease-out' : 'none'; track.style.transform = `translateX(${-480 * current}px)`;
+  title.textContent = pages[current].dataset.name; [...dots.children].forEach((p, k) => p.classList.toggle('on', k === current)); }
+document.querySelectorAll('.next').forEach(b => b.addEventListener('click', () => go(current + 1)));
+let x0 = null, y0 = 0, dx = 0;
+track.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; dx = 0; });
+track.addEventListener('pointermove', e => { if (x0 !== null) dx = (e.clientX - x0) / scale(); });
+track.addEventListener('pointerup', e => { if (x0 === null) return;
+  const dy = (e.clientY - y0) / scale();
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) { note(`Swipe ${dx < 0 ? 'left' : 'right'}: it reached the page`); go(current + (dx < 0 ? 1 : -1)); }
+  x0 = null; });
+track.addEventListener('pointercancel', () => { if (x0 !== null) note('pointercancel: the system took the gesture'); x0 = null; });
+window.charm = { get pages(){ return pages.length; }, go: i => go(i, false) };
+go(0, false);
+</script>
+</body>
+</html>

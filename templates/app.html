@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<!-- The Charm is locked to dark mode and recolors anything that does not declare its scheme.
+     Light theme (clay-light, paper) = "light only" here AND in :root. -->
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Battery</title>
+<style>
+/* App template for the Muse Charm, 480 x 480 CSS px.
+   Rules and measurements: ~/.claude/skills/muse-charm/charm-spec.md
+   Theme: data-theme on <body> = base | clay | clay-light | phosphor | paper. */
+:root{
+  color-scheme:dark only;
+  --sans:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --serif:Georgia,"Noto Serif",serif;
+  --mono:ui-monospace,"Roboto Mono","Droid Sans Mono",monospace;
+}
+body[data-theme="base"]        {--bg:#000;    --surface:#1a1a1a;--ink:#f5f4ee;--muted:#cfccc2;--accent:#ff9a4d;--on-accent:#000;    --font:var(--sans);--display:var(--sans)}
+body[data-theme="clay"]        {--bg:#1f1e1d; --surface:#30302e;--ink:#f5f4ee;--muted:#d1cfc5;--accent:#d97757;--on-accent:#141413;--font:var(--sans);--display:var(--serif)}
+body[data-theme="clay-light"]  {--bg:#faf9f5; --surface:#f0eee6;--ink:#141413;--muted:#3d3d3a;--accent:#d97757;--on-accent:#141413;--font:var(--sans);--display:var(--serif)}
+body[data-theme="phosphor"]    {--bg:#000;    --surface:#031007;--ink:#00ff41;--muted:#7dff91;--accent:#00ff41;--on-accent:#000;    --font:var(--mono);--display:var(--mono)}
+body[data-theme="paper"]       {--bg:#f0ede5; --surface:#e6e3dd;--ink:#1a1a18;--muted:#2e2e2c;--accent:#d4b018;--on-accent:#1a1a18;--font:"Helvetica Neue",Arial,var(--sans);--display:"Helvetica Neue",Arial,var(--sans)}
+
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;
+  touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:var(--font);color:var(--ink)}
+/* The stage: fixed, centered with translate and scaled by fit(). No rounded corners: the hardware clips them. */
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:var(--bg);
+  transform:translate(-50%,-50%)}
+
+/* Chrome next to the camera (y 0 to 64). Name on the left against the camera, dots on the right. */
+#title{position:absolute;left:80px;width:90px;top:28px;height:32px;z-index:5;
+  font:600 22px/32px var(--font);text-align:right;white-space:nowrap;color:var(--ink)}
+#dots{position:absolute;left:316px;top:40px;height:8px;display:flex;gap:8px;z-index:5}
+#dots i{width:8px;height:8px;border-radius:4px;background:var(--muted);opacity:.45;transition:width .2s,opacity .2s}
+#dots i.on{width:22px;opacity:1;background:var(--accent)}
+
+/* Pages side by side. touch-action:none so the swipe reaches the page. */
+#track{position:absolute;left:0;top:0;height:480px;display:flex;touch-action:none;will-change:transform}
+.page{position:relative;flex:0 0 480px;width:480px;height:480px}
+
+/* Inner scroll with fade: the page itself never scrolls. */
+.vscroll{position:absolute;overflow-y:auto;touch-action:pan-y;scrollbar-width:none;
+  -webkit-mask-image:linear-gradient(transparent,#000 24px,#000 calc(100% - 24px),transparent);
+          mask-image:linear-gradient(transparent,#000 24px,#000 calc(100% - 24px),transparent)}
+.vscroll::-webkit-scrollbar{display:none}
+
+/* Home */
+#ring{position:absolute;left:105px;top:84px;width:270px;height:270px}
+#value{position:absolute;left:120px;width:240px;top:162px;text-align:center;
+  font:400 96px/1 var(--display);font-variant-numeric:tabular-nums}
+#status{position:absolute;left:120px;width:240px;top:268px;text-align:center;font:500 22px/1 var(--font);color:var(--muted)}
+.hint{position:absolute;left:48px;width:384px;top:384px;text-align:center;font:500 22px/1.2 var(--font);color:var(--muted)}
+
+/* Data */
+#list{left:48px;width:384px;top:80px;height:352px}
+.row{display:flex;justify-content:space-between;align-items:center;height:64px;padding:0 8px;
+  border-bottom:1px solid color-mix(in srgb,var(--muted) 25%,transparent)}
+.row b{font:400 32px/1 var(--display);font-variant-numeric:tabular-nums}
+.row span{font:500 22px/1 var(--font);color:var(--muted)}
+
+/* Settings: whole rows are tappable and the main action is anchored at the bottom, inside the safe box. */
+.toggle{position:absolute;left:48px;width:384px;height:72px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 16px;box-sizing:border-box;border:0;border-radius:20px;background:var(--surface);color:var(--ink);font:500 24px/1 var(--font)}
+.toggle .sw{width:64px;height:36px;border-radius:18px;background:color-mix(in srgb,var(--muted) 35%,transparent);position:relative;transition:background .2s}
+.toggle .sw::after{content:"";position:absolute;left:4px;top:4px;width:28px;height:28px;border-radius:14px;background:var(--ink);transition:transform .2s}
+.toggle[aria-checked="true"] .sw{background:var(--accent)}
+.toggle[aria-checked="true"] .sw::after{transform:translateX(28px);background:var(--on-accent)}
+#primary{position:absolute;left:72px;width:336px;top:316px;height:96px;border:0;border-radius:28px;
+  background:var(--accent);color:var(--on-accent);font:600 30px/1 var(--font)}
+#primary:active,.toggle:active{transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){#track{transition:none!important}}
+</style>
+</head>
+<body data-theme="base">
+<div id="stage">
+  <div id="track">
+    <section class="page" data-name="Home">
+      <svg id="ring" viewBox="0 0 270 270" aria-hidden="true">
+        <circle cx="135" cy="135" r="120" fill="none" stroke="var(--surface)" stroke-width="18"/>
+        <circle id="arc" cx="135" cy="135" r="120" fill="none" stroke="var(--accent)" stroke-width="18"
+          stroke-linecap="round" transform="rotate(-90 135 135)"/>
+      </svg>
+      <div id="value">--</div>
+      <div id="status">Battery</div>
+      <div class="hint">Swipe for more</div>
+    </section>
+
+    <section class="page" data-name="Data">
+      <div id="list" class="vscroll"><!-- rows from JS --></div>
+    </section>
+
+    <section class="page" data-name="Setup">
+      <button class="toggle" data-setting="vibrate" style="top:88px" role="switch">Vibration<i class="sw"></i></button>
+      <button class="toggle" data-setting="sound" style="top:176px" role="switch">Sound<i class="sw"></i></button>
+      <button id="primary">Test</button>
+    </section>
+  </div>
+  <div id="title" data-chrome></div>
+  <div id="dots" aria-hidden="true" data-chrome></div>
+</div>
+
+<script>
+const DEBUG = false; // true = draws the safe box, camera and band to check in the preview
+
+// Screen: 480 x 480 scaled to the available space (on the Charm the scale is 1).
+const stage = document.getElementById('stage');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / 480;
+  stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+const scale = () => stage.getBoundingClientRect().width / 480;
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// Small storage, always in try/catch.
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const settings = Object.assign({ vibrate: true, sound: true }, load('settings', {}));
+
+// Vibration: short pulses, silent if unsupported.
+function vibrate(p){ if (!settings.vibrate || !navigator.vibrate) return; try { navigator.vibrate(p); } catch (e) {} }
+
+// Sound: Web Audio ignores the Charm volume, so everything goes through a master gain at 45 %.
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f = 660, ms = 90, vol = 0.3){
+  if (!settings.sound) return; const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime;
+  o.type = 'triangle'; o.frequency.value = f;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + ms / 1000 + 0.02);
+}
+addEventListener('pointerdown', () => audio(), { once: true, capture: true }); // the first touch unlocks audio
+
+// Swipe pager.
+const track = document.getElementById('track');
+const pages = [...track.children];
+const title = document.getElementById('title');
+const dots = document.getElementById('dots');
+pages.forEach(() => dots.appendChild(document.createElement('i')));
+let current = 0;
+function go(i, animate = true){
+  current = Math.max(0, Math.min(pages.length - 1, i));
+  track.style.transition = animate ? 'transform .24s cubic-bezier(.2,.8,.2,1)' : 'none';
+  track.style.transform = `translateX(${-480 * current}px)`;
+  title.textContent = pages[current].dataset.name;
+  [...dots.children].forEach((p, k) => p.classList.toggle('on', k === current));
+}
+let x0 = null, y0 = 0, t0 = 0, dx = 0, horizontal = null, dragging = false;
+track.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); dx = 0; horizontal = null; dragging = false; });
+track.addEventListener('pointermove', e => {
+  if (x0 === null) return;
+  const s = scale(), mx = (e.clientX - x0) / s, my = (e.clientY - y0) / s;
+  if (horizontal === null && Math.hypot(mx, my) > 10) horizontal = Math.abs(mx) > Math.abs(my);
+  if (!horizontal) return;
+  dragging = true; dx = mx;
+  const edge = (current === 0 && dx > 0) || (current === pages.length - 1 && dx < 0);
+  track.style.transition = 'none';
+  track.style.transform = `translateX(${-480 * current + (edge ? dx / 3 : dx)}px)`;
+});
+function release(){
+  if (x0 === null) return;
+  const v = dx / Math.max(1, performance.now() - t0);
+  if (horizontal && (Math.abs(dx) > 80 || Math.abs(v) > 0.45)) {
+    const prev = current; go(current + (dx < 0 ? 1 : -1)); if (current !== prev) vibrate(8);
+  } else go(current);
+  x0 = null;
+}
+track.addEventListener('pointerup', release);
+track.addEventListener('pointercancel', release);
+stage.addEventListener('click', e => { if (dragging) { e.stopPropagation(); e.preventDefault(); dragging = false; } }, true);
+
+// Home: the Charm's real battery (navigator.getBattery works without permission). Outside the Charm it may not exist.
+const value = document.getElementById('value'), status = document.getElementById('status');
+const arc = document.getElementById('arc'), C = 2 * Math.PI * 120;
+arc.style.strokeDasharray = C;
+function paint(level, text){
+  value.textContent = level == null ? '--' : Math.round(level * 100);
+  arc.style.strokeDashoffset = level == null ? C : C * (1 - level);
+  status.textContent = text;
+}
+if (navigator.getBattery) navigator.getBattery().then(b => {
+  const f = () => paint(b.level, b.charging ? 'Charging' : 'Battery');
+  f(); b.addEventListener('levelchange', f); b.addEventListener('chargingchange', f);
+}).catch(() => paint(null, 'No data'));
+else paint(null, 'No data');
+
+// Data: [replace with your app's data]. Big values on the right, label on the left.
+const rows = [['Now', '72 %'], ['1 h ago', '78 %'], ['2 h ago', '83 %'], ['3 h ago', '88 %'],
+  ['4 h ago', '91 %'], ['5 h ago', '95 %'], ['6 h ago', '99 %']];
+document.getElementById('list').innerHTML = rows.map(([a, b]) => `<div class="row"><span>${a}</span><b>${b}</b></div>`).join('');
+
+// Settings: the whole row is the switch.
+document.querySelectorAll('.toggle').forEach(btn => {
+  const k = btn.dataset.setting;
+  const mark = () => btn.setAttribute('aria-checked', String(!!settings[k]));
+  mark();
+  btn.addEventListener('click', () => { settings[k] = !settings[k]; save('settings', settings); mark(); vibrate(12); tone(settings[k] ? 880 : 440); });
+});
+document.getElementById('primary').addEventListener('click', () => { vibrate([22, 30, 22]); tone(660, 120); });
+
+// For the checker (check.py) and for tests.
+window.charm = { get pages(){ return pages.length; }, go: i => go(i, false), get current(){ return current; } };
+go(0, false);
+
+if (DEBUG) stage.insertAdjacentHTML('beforeend', `<svg width="480" height="480" style="position:absolute;inset:0;z-index:99;pointer-events:none">
+  <rect x="48" y="48" width="384" height="384" fill="none" stroke="#3f3" stroke-dasharray="6 6"/>
+  <rect x="176" y="0" width="128" height="64" fill="rgba(255,60,60,.25)" stroke="#f44"/>
+  <line x1="0" x2="480" y1="144" y2="144" stroke="#39f" stroke-dasharray="4 6"/><line x1="0" x2="480" y1="336" y2="336" stroke="#39f" stroke-dasharray="4 6"/>
+  <path fill="none" stroke="#fff" d="M144 0H336A144 144 0 0 1 480 144V336A144 144 0 0 1 336 480H144A144 144 0 0 1 0 336V144A144 144 0 0 1 144 0Z"/></svg>`);
+</script>
+</body>
+</html>
