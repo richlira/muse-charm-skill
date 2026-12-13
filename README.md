@@ -49,7 +49,7 @@ git clone https://github.com/richlira/muse-charm-skill ~/.claude/skills/muse-cha
 The checker needs [uv](https://docs.astral.sh/uv/). First run only:
 
 ```
-uv run --with playwright playwright install chromium
+uv run --with playwright playwright install --with-deps chromium
 ```
 
 Then ask Claude Code for "a game for my Muse Charm" or "an app for the Charm".
