@@ -15,7 +15,8 @@ prepares what gets pasted to Muse.
    setup, touch, sound, sensors and lessons. If anything in `refs/` conflicts with it, `charm-spec.md` wins.
 2. Pick a template from `templates/`:
    - **Game**: `game.html`. Full-screen canvas, tap anywhere on `pointerdown`, HUD in the DOM, fixed 60 Hz
-     loop, pause with a 3-2-1 countdown and a saved best score. It is vector-based: for pixel art follow the
+     loop, pause with a 3-2-1 countdown and a best score in `localStorage` (whether it survives reopening the
+     Space is unconfirmed: section 5 of `charm-spec.md`). It is vector-based: for pixel art follow the
      recipe in `refs/prompt-pixo-run.md` (160 x 160 canvas with integer rectangles, scaled 3x).
    - **Paged app**: `app.html`. Swipe between pages, page name and dots next to the camera, inner scroll
      with fades, toggles, primary action at the bottom and five themes.
@@ -31,9 +32,13 @@ prepares what gets pasted to Muse.
 ## 2. Build
 
 - Folder: `charm/<slug>/index.html` in the working directory, or wherever the user says. **A single file**,
-  no network, no web fonts and no external images. Use CSS, SVG, canvas or small data URIs.
+  no web fonts, no external images and no external libraries. Use CSS, SVG, canvas or small data URIs.
+- **Fetching data at runtime is allowed** (a weather API, for example), but the app has to work without it:
+  cache the last answer, show its own error state and open fine with nothing saved. Muse's audit blocks
+  external requests, so live data is only confirmed on the device. Sky (`examples/sky`) does all three.
 - Copy the template and keep these intact: the viewport meta, `color-scheme`, `#stage` with `fit()`,
-  `window.charm`, and the audio (master at 45 %) and vibration helpers.
+  `window.charm`, and the audio (one master gain at 45 %) and vibration helpers. Never add a compressor or
+  limiter to the audio chain (section 5 of `charm-spec.md`).
 - **The Charm is already the device**: no cases, consoles, eggs or fake screens inside it. What matters goes
   full screen. That is the difference between Pixo Run (works) and the virtual pet that drew an egg (does
   not). See `charm-spec.md` section 6.
@@ -42,7 +47,9 @@ prepares what gets pasted to Muse.
 - Paged apps: each `.page` has a `data-name`. The name must fit in 90 px at 22 px (about 6 letters), and
   the checker measures it.
 - Anything that lives outside the safe box on purpose (title, dots, status) gets `data-chrome`.
-- Games with states: expose `window.charm.state(name)` so the checker can capture them.
+- Apps and games with states: expose `window.charm.state(name)` that paints each state from fixed data, with
+  no network and without saving, so the checker and Muse's audit can capture every state offline. Sky's
+  scenes (`now`, `rain`, `offline`, `stale`...) are the model; `app.html` has a small version.
 
 ## 3. Check (required before delivering)
 
@@ -51,6 +58,8 @@ uv run -q --with playwright --with pillow python ~/.claude/skills/muse-charm/scr
 ```
 
 - It must end with **0 errors**. Read each warning and decide on it one by one.
+- It walks a paged app with `window.charm.go(i)` and judges only what is on screen in each page. Requests for
+  data (`fetch`, XHR) are listed as a note; external fonts, images, scripts or styles are a warning.
 - Open `_check/sheet.png` with Read. Gray is what the hardware clips; red is the camera. Numbered boxes
   mark each issue.
 - **Whatever is drawn on a canvas only shows in the screenshot**: review it by eye (centered, nothing in the
@@ -66,22 +75,33 @@ uv run -q --with playwright --with pillow python ~/.claude/skills/muse-charm/scr
 ## 4. Deliver
 
 1. Give the path to `index.html` and to `_check/sheet.png`.
-2. The message for Muse, as plain text ready to paste (no `>`), with the file attached or the HTML pasted:
+2. The message for Muse, as plain text ready to paste (no `>`), with the file attached or the HTML pasted.
+   If the app fetches data, keep the bracketed line with the real host and drop the brackets; if it does
+   not, delete that line. Without it, Muse could remove the call thinking it breaks the single-file rule.
 
    Create a Space called <Name> with this HTML file exactly as it is. Do not redesign it or change any
    measurements: it is already fitted to the Charm screen (480 x 480, corners of radius 144, camera at the
-   top center). If something does not work, tell me what happens and do not fix it on your own.
+   top center).
+   [The app calls <host, e.g. api.open-meteo.com>: do not remove that call.]
+   If something does not work, tell me what happens and do not fix it on your own.
 
-   **[Unconfirmed]** whether Muse accepts the HTML attached or pasted. Community Spaces were installed by
-   giving Muse the URL of a public repo.
-3. **Alternate path**, when the user wants Muse to write the code: a brief like `refs/prompt-pixo-run.md`,
+   **Confirmed 2026-12-12**: Muse takes the HTML attached (or pasted) and publishes the Space byte-identical
+   to the file (reported by Muse after publishing Sky and Run Lalo, checked by diff). The only addition is
+   the platform's target script, which does not touch design, measurements or logic.
+3. Muse returns the Space card in the chat and runs its own audit (480 x 480 render, console errors,
+   overflow, a screenshot of the Charm view). That audit has three blind spots that are not bugs in the file:
+   live data shows the app's offline state, a canvas game cannot be tapped, and pages waiting off screen in
+   a swipe track get flagged. Details in section 8 of `charm-spec.md`. If `check.py` passed, do not
+   "fix" those.
+4. **Alternate path**, when the user wants Muse to write the code: a brief like `refs/prompt-pixo-run.md`,
    which is the one that produced Pixo Run. It has a SCREEN block copied from sections 2 and 3 of
    `charm-spec.md`, plus controls, original style, flow, sound, technical notes and a `DEBUG` flag that
    draws the guides.
-4. **Once**: paste `charm-spec.md` to Muse ("Save this as your guide for building Charm Spaces") so that
+5. **Once**: paste `charm-spec.md` to Muse ("Save this as your guide for building Charm Spaces") so that
    whatever Muse builds on its own follows the same rules.
-5. After testing on the device: the user sends a photo and you fix what shows. Whatever is learned goes into
-   `charm-spec.md` with the date and where it came from.
+6. **The device has the last word**: open the Space on the Charm. Only there are live data, gameplay, the
+   volume rocker and storage across visits confirmed. The user sends a photo and you fix what shows.
+   Whatever is learned goes into `charm-spec.md` with the date and where it came from.
 
 ## Files
 

@@ -19,8 +19,8 @@ screen shape.</sub>
 | `charm-spec.md` | Single source of truth: geometry, minimum sizes in mm, page setup, touch, audio, sensors. You can also paste it to Muse |
 | `templates/app.html` | Paged app: swipe, page name and dots next to the camera, five themes |
 | `templates/game.html` | Game: full-screen canvas, tap anywhere, fixed 60 Hz loop, pause with 3-2-1 (demo "Pulse") |
-| `templates/probe.html` | Probe page to open once on the device and photograph |
-| `scripts/check.py` | Checker: renders like the Charm, flags clipped text, camera overlap, small targets, page scroll, missing `color-scheme`, external requests |
+| `templates/probe.html` | Probe page to open once on the device and photograph: viewport, swipe, scale, touch, storage across visits, volume rocker |
+| `scripts/check.py` | Checker: renders like the Charm page by page, flags clipped text, camera overlap, small targets, page scroll, missing `color-scheme`, external assets |
 | `refs/prompt-pixo-run.md` | The brief that produced a working pixel-art runner on the device (translated from the original Spanish) |
 | `examples/` | Two finished Spaces built with the skill: `sky` and `run-lalo` |
 
@@ -29,9 +29,10 @@ screen shape.</sub>
 | Example | What it is |
 |---|---|
 | [`examples/sky`](examples/sky/index.html) | Weather app in four pages: now, next hours with chance of rain, next days, and a city picker with °F or °C. Live data from [Open-Meteo](https://open-meteo.com) (free, no key), cached for offline use |
-| [`examples/run-lalo`](examples/run-lalo/index.html) | Pixel-art auto-runner: tap to jump, hold to jump higher, coins and a saved best score |
+| [`examples/run-lalo`](examples/run-lalo/index.html) | Pixel-art auto-runner: tap to jump, hold to jump higher, coins and a best score |
 
-Each one is a single `index.html`. Open it in a desktop browser to try it, or give it to Muse to make a Space.
+Each one is a single `index.html`. Open it in a desktop browser to try it, or attach it in Muse's chat with the
+message from `SKILL.md` (section 4) to make a Space.
 
 ## The checker
 
@@ -57,10 +58,15 @@ Then ask Claude Code for "a game for my Muse Charm" or "an app for the Charm".
 ## Status
 
 - The geometry comes from one community measurement on a real Charm (credited below) plus Meta's spec sheet.
-- Pixo Run, built from `refs/prompt-pixo-run.md`, ran on the device. The templates and the examples pass the
-  checker in Chromium but have not been photographed on a Charm yet.
-- Still open: whether a horizontal swipe reaches the page, what the system draws at the top and bottom, and
-  whether Muse accepts an attached or pasted HTML file. `probe.html` answers those.
+- Pixo Run, built from `refs/prompt-pixo-run.md`, ran on the device. The templates pass the checker in
+  Chromium but have not been photographed on a Charm yet.
+- Both examples are Spaces. On 2026-12-12 they were attached in Muse's chat and, as Muse reported back, it
+  published them byte-identical to the file, adding only its own target script (`charm-spec.md`, section 8).
+- Still missing: a photo on the device of Sky loading the weather and of Run, Lalo being played. Muse's own
+  audit cannot confirm either (it blocks external requests and cannot tap a canvas).
+- Still open: whether a horizontal swipe reaches the page, what the system draws at the top and bottom,
+  whether `localStorage` survives closing and reopening a Space, and whether Web Audio follows the volume
+  rocker. `probe.html` answers those.
 
 ## Credits
 

@@ -5,11 +5,12 @@ Usage:
   uv run --with playwright --with pillow python ~/.claude/skills/muse-charm/scripts/check.py PATH/index.html [--out DIR]
 
 Renders the page like the Charm does (480 x 480, touch, dark mode), walks through its pages if it exposes
-window.charm = {pages, go(i)} and checks:
+window.charm = {pages, go(i)} (judging only what is on screen in each one) and checks:
   - geometry: text and controls clipped by the corners (radius 144), inside the camera zone
     (x 176-304, y 0-64) or outside the safe box (x/y 48-432)
   - sizes: text (16 px minimum, 22 px for what matters) and touch (48 px floor, 64 comfortable)
-  - page scroll, meta viewport, declared color-scheme, external requests, JS errors
+  - page scroll, meta viewport, declared color-scheme, JS errors
+  - external assets (fonts, images, scripts, styles); data requests (fetch, XHR) are only noted
   - fit(): that the stage scales and centers in another window
   - large white areas
 Leaves screenshots (as seen on the device and with guides), a contact sheet and report.json.
@@ -28,6 +29,7 @@ from playwright.sync_api import sync_playwright
 
 W = 480
 DPR = 2
+DATA = {"fetch", "xhr", "eventsource", "websocket"}  # runtime data: allowed if the app works without it
 UA = ("Mozilla/5.0 (Linux; Android 16; Muse Charm) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/152.0.0.0 Mobile Safari/537.36")
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -213,15 +215,17 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     exe = headless_shell()
 
-    requests, js_errors, pages_out = [], [], []
+    requests, js_errors, missing, pages_out = [], [], [], []
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
         ctx = browser.new_context(viewport={"width": W, "height": W}, device_scale_factor=DPR, is_mobile=True,
                                   has_touch=True, color_scheme="dark", user_agent=UA)
         pg = ctx.new_page()
-        pg.on("request", lambda r: requests.append(r.url) if not r.url.startswith(("file:", "data:", "blob:", "about:")) else None)
+        pg.on("request", lambda r: requests.append({"url": r.url, "type": r.resource_type}) if not r.url.startswith(("file:", "data:", "blob:", "about:")) else None)
+        pg.on("requestfailed", lambda r: missing.append(r.url) if r.url.startswith("file:") else None)
         pg.on("pageerror", lambda e: js_errors.append(str(e)))
-        pg.on("console", lambda m: js_errors.append(m.text) if m.type == "error" else None)
+        # "Failed to load resource" is a network failure, already reported by the network and data lines.
+        pg.on("console", lambda m: js_errors.append(m.text) if m.type == "error" and not m.text.startswith("Failed to load resource") else None)
         pg.goto(html.as_uri())
         pg.wait_for_timeout(800)
         g = pg.evaluate(GLOBAL_JS)
@@ -270,8 +274,14 @@ def main():
             global_issues.append(("warning", "color", f"light background (luminance {g['background']}) with color-scheme '{cs.strip()}': use 'light only'"))
         if not light and g["background"] < 0.2 and "dark" not in cs:
             global_issues.append(("warning", "color", f"dark background with color-scheme '{cs.strip()}': use 'dark only'"))
-    if requests:
-        global_issues.append(("warning", "network", f"{len(requests)} external requests (the Space must work offline and without web fonts): " + ", ".join(sorted(set(requests))[:5])))
+    assets = sorted({r["url"] for r in requests if r["type"] not in DATA})
+    data = sorted({r["url"] for r in requests if r["type"] in DATA})
+    if assets:
+        global_issues.append(("warning", "network", f"{len(assets)} external assets (fonts, images, scripts and styles go inside the file): " + ", ".join(assets[:5])))
+    if data:
+        global_issues.append(("note", "data", f"{len(data)} data requests: fine if the app works without them (cached answer, its own error state). Muse's audit blocks them: " + ", ".join(data[:5])))
+    if missing:
+        global_issues.append(("error", "file", f"{len(missing)} local files not found (everything goes inside the one HTML file): " + ", ".join(sorted(set(missing))[:5])))
     if js_errors:
         global_issues.append(("error", "js", "JS errors: " + " | ".join(js_errors[:3])))
     if not g["stage"]:
@@ -317,7 +327,7 @@ def main():
         sheet.paste(Image.open(out_dir / f"p{pg_res['page']}-guides.png").resize((side, side)), (side + 32, y + 26))
     sheet.save(out_dir / "sheet.png")
     (out_dir / "report.json").write_text(json.dumps({"html": str(html), "global": global_issues, "pages": pages_out,
-                                                     "requests": requests, "js_errors": js_errors, "fit": fit}, ensure_ascii=False, indent=1))
+                                                     "requests": requests, "missing": missing, "js_errors": js_errors, "fit": fit}, ensure_ascii=False, indent=1))
     print(f"Result: {n_err} errors, {n_warn} warnings  ·  sheet: {out_dir / 'sheet.png'}")
     sys.exit(1 if n_err else 0)
 

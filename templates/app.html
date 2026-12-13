@@ -122,7 +122,8 @@ const settings = Object.assign({ vibrate: true, sound: true }, load('settings', 
 // Vibration: short pulses, silent if unsupported.
 function vibrate(p){ if (!settings.vibrate || !navigator.vibrate) return; try { navigator.vibrate(p); } catch (e) {} }
 
-// Sound: Web Audio ignores the Charm volume, so everything goes through a master gain at 45 %.
+// Sound: everything goes through one master gain at 45 %. Never a compressor or limiter: on the device one
+// made a game ignore the system volume. Whether Web Audio follows the rocker is unconfirmed (charm-spec.md 5).
 let ac = null, master = null;
 function audio(){
   if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
@@ -186,10 +187,11 @@ function paint(level, text){
   arc.style.strokeDashoffset = level == null ? C : C * (1 - level);
   status.textContent = text;
 }
+let demo = false; // set by window.charm.state(): a fixed scene, the real battery stops painting
 if (navigator.getBattery) navigator.getBattery().then(b => {
-  const f = () => paint(b.level, b.charging ? 'Charging' : 'Battery');
+  const f = () => { if (!demo) paint(b.level, b.charging ? 'Charging' : 'Battery'); };
   f(); b.addEventListener('levelchange', f); b.addEventListener('chargingchange', f);
-}).catch(() => paint(null, 'No data'));
+}).catch(() => { if (!demo) paint(null, 'No data'); });
 else paint(null, 'No data');
 
 // Data: [replace with your app's data]. Big values on the right, label on the left.
@@ -206,8 +208,13 @@ document.querySelectorAll('.toggle').forEach(btn => {
 });
 document.getElementById('primary').addEventListener('click', () => { vibrate([22, 30, 22]); tone(660, 120); });
 
+// Fixed scenes for screenshots and tests (check.py --states low,none; Muse's audit): no network, no saving.
+// [replace with your app's states] Each one paints from fixed data and goes to its page.
+const SCENES = { full: [0.98, 'Battery'], low: [0.08, 'Battery'], charging: [0.64, 'Charging'], none: [null, 'No data'] };
+function state(name){ const sc = SCENES[name]; if (!sc) return false; demo = true; paint(...sc); go(0, false); return true; }
+
 // For the checker (check.py) and for tests.
-window.charm = { get pages(){ return pages.length; }, go: i => go(i, false), get current(){ return current; } };
+window.charm = { get pages(){ return pages.length; }, go: i => go(i, false), get current(){ return current; }, state };
 go(0, false);
 
 if (DEBUG) stage.insertAdjacentHTML('beforeend', `<svg width="480" height="480" style="position:absolute;inset:0;z-index:99;pointer-events:none">

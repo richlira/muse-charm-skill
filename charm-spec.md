@@ -1,7 +1,7 @@
 # Muse Charm: the screen and the rules for apps and games (Spaces)
 
 Single source of truth. The `muse-charm` skill uses it in Claude Code, and you can paste it to Muse as is so it
-builds Spaces with the same rules. Updated 2026-12-11.
+builds Spaces with the same rules. Updated 2026-12-13.
 
 Source tags:
 - **[Meta]**: Meta's official spec sheet at meta.com/muse-charm/charm or Meta's announcement.
@@ -10,6 +10,8 @@ Source tags:
 - **[Author]**: a rule from the author, from their app template or from the Pixo Run prompt (which did work on the device).
 - **[Recommendation]**: a recommendation not measured on the device (from the author's design-systems document, converted to millimeters).
 - **[Derived]**: calculated from the above.
+- **[Muse]**: reported by Muse, from publishing the example Spaces or from building Pixo Run with the author
+  (Dec 11 to 12, 2026). Not measured by the author on the device.
 - **[Unconfirmed]**: nobody has tested it, or the sources disagree. The probe page settles it.
 
 ## 1. The device
@@ -26,6 +28,7 @@ Source tags:
 | Other | 4 GB RAM, 64 GB, 5G RedCap, Wi-Fi 6, Bluetooth 6.0, GPS, IP54, 72 g, 53.6 x 53.4 x 21.9 mm, up to 24 h battery, 299 USD | [Meta] |
 | Runtime | Android 16 WebView; the User-Agent contains `Muse Charm` | [Community] |
 | Apps | Spaces: web pages that Muse creates in the user's account. They open from their card in the chat; there is no app list on the device | [Community] |
+| Publishing | Muse publishes an attached or pasted HTML file as is, adding only its target script (section 8) | [Muse] |
 
 **Scale.** The Mac app preview shows a Space about 3 to 4 times larger than the Charm does.
 Something that looks fine on the Mac can be 1.5 mm tall in your hand. Design in millimeters, not in the preview.
@@ -81,9 +84,11 @@ If something does not fit, cut it or remove it; never shrink it below the table.
 
 ## 4. The page: required setup
 
-- A single self-contained HTML file. No web fonts or external libraries: draw with CSS, SVG or canvas.
-  System font stacks: `system-ui, Roboto, sans-serif`, `Georgia, 'Noto Serif', serif`,
+- A single self-contained HTML file. No web fonts, external images or external libraries: draw with CSS, SVG
+  or canvas. System font stacks: `system-ui, Roboto, sans-serif`, `Georgia, 'Noto Serif', serif`,
   `ui-monospace, 'Roboto Mono', monospace`.
+- Fetching data at runtime (an API) is fine, as long as the app works without it: cache the last answer,
+  show its own error state and open fine with nothing saved. [Author]
 - `<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">`. Do not hardcode `width=480`.
 - **Declare the color scheme**: `<meta name="color-scheme" content="dark only">` (or `light only` if the design
   is light) and the same on `:root`. The Charm is locked in dark mode and recolors pages that do not declare it:
@@ -103,8 +108,12 @@ If something does not fit, cut it or remove it; never shrink it below the table.
 - **Swipe**: [Unconfirmed]. The author's template changes pages with a swipe; the Pixo Run prompt says the
   swipe belongs to the system. Until it is confirmed on the device, games do not use dragging.
 - **No keyboard and no paste**: if an app needs text (a token, an address), enter it on the phone. [Community]
-- **Sound**: Web Audio plays at 100 % regardless of the Charm's volume. Route everything through a master
-  GainNode that starts at 0.4 to 0.5. Create or resume the AudioContext on the first touch. [Community]
+- **Sound**: route everything through one master GainNode that starts at 0.4 to 0.5, and create or resume
+  the AudioContext on the first touch. [Community] Never put a compressor or limiter in the chain: in Pixo
+  Run one made the game ignore the system volume, and taking it out fixed that (2026-12-11). [Muse]
+  Whether plain Web Audio follows the volume rocker is [Unconfirmed]: the community guide says it always
+  plays at 100 %, Pixo Run without the limiter followed the rocker. The probe settles it. If it sounds too
+  quiet on the device, raise the master: Pixo Run's volume had to be tripled. [Muse]
 - **Vibration**: `navigator.vibrate` works. Pulses of 8 to 30 ms, always inside try/catch. [Community]
 - **Sensors**: accelerometer and gyroscope at 60 Hz (`new Accelerometer({frequency:60})`, `new Gyroscope(...)`).
   No reading arrives until the first touch: add a big "Start" button that is that touch.
@@ -113,7 +122,10 @@ If something does not fit, cut it or remove it; never shrink it below the table.
 - **Battery**: `navigator.getBattery()` works without a permission prompt. [Community]
 - **Pause**: games pause on `visibilitychange` and `pagehide` (the round button leaves the Space) and
   resume with a 3, 2, 1 countdown. [Author]
-- **Saving**: `localStorage` inside try/catch, small data only (best score, settings).
+- **Saving**: `localStorage` inside try/catch, small data only (best score, settings). It works within a
+  visit. [Community] Whether it survives closing and reopening the Space is [Unconfirmed]: Pixo Run's best
+  score did not. [Muse] Design so the app opens fine with nothing saved, and do not promise a saved score
+  until the probe settles it.
 
 ## 6. Design that works at 2 inches
 
@@ -141,3 +153,22 @@ If something does not fit, cut it or remove it; never shrink it below the table.
 3. Whether the system draws anything over the Space at the top (y 0 to 64) or the bottom (y 432 to 480).
 4. That a 133 px bar measures 1 cm with a ruler (checks the 0.075 mm per px).
 5. How the 48, 64 and 96 px buttons feel under a finger.
+6. That `localStorage` survives closing and reopening the Space: the probe counts visits.
+7. Whether Web Audio follows the volume rocker: the probe plays a tone, move the rocker while it sounds.
+
+## 8. From HTML file to Space
+
+Seen on 2026-12-12, when Sky and Run Lalo were attached in Muse's chat and turned into Spaces. [Muse]
+
+- Muse creates the Space as a static page with the Charm as target and returns its card in the chat.
+- The published page is byte-identical to the file. The only addition is the platform's target script
+  (`hatch-space-target`). Muse does not redesign, rescale or "adapt" the file when the message forbids it.
+- Then Muse runs its own audit: a 480 x 480 render, console errors, overflow and a screenshot of the Charm
+  view. It has three blind spots, and none of them is a bug in the file:
+  1. **External requests are blocked** in the audit sandbox. An app with live data shows its own offline
+     state there. On the published Space the call goes out normally, but the real data is only confirmed
+     on the device.
+  2. **A canvas game cannot be tapped** by the audit if the canvas exposes no accessible nodes, so it cannot
+     start the game. Gameplay is only confirmed on the device.
+  3. **Paged apps get false positives**: elements of the pages waiting off screen in the swipe track can be
+     flagged as outside the rounded edge or unreachable. Judge geometry page by page, on the visible page.

@@ -8,7 +8,8 @@
 <title>Charm Probe</title>
 <style>
 /* Probe: open it once on the Charm and take a photo of each page.
-   Answers section 7 of charm-spec.md: viewport, swipe, system chrome, scale in mm and touch. */
+   Answers section 7 of charm-spec.md: viewport, swipe, system chrome, scale in mm, touch,
+   storage across visits and the volume rocker. */
 :root{color-scheme:dark only;--ink:#f5f4ee;--muted:#cfccc2;--ok:#4ade80;--no:#ff6b6b;--accent:#ff9a4d;--font:system-ui,Roboto,Arial,sans-serif}
 html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 body{font-family:var(--font);color:var(--ink)}
@@ -28,6 +29,8 @@ body{font-family:var(--font);color:var(--ink)}
 #ruler{position:absolute;left:174px;top:300px;width:133px;height:18px;background:var(--ink)}
 .note{position:absolute;left:64px;width:352px;font:500 18px/1.3 var(--font);color:var(--muted);text-align:center}
 .next{position:absolute;left:140px;width:200px;top:356px;height:64px;border:0;border-radius:20px;background:#262626;color:var(--ink);font:600 22px/1 var(--font)}
+#tone{position:absolute;left:120px;width:240px;top:88px;height:96px;border:0;border-radius:28px;background:var(--accent);color:#000;font:700 24px/1 var(--font)}
+#tone.on{background:var(--ok)}
 .target{position:absolute;border:0;border-radius:12px;background:var(--accent);color:#000;font:700 16px/1 var(--font)}
 #log{position:absolute;left:56px;width:368px;top:236px;height:100px;font:600 22px/1.4 var(--font);text-align:center;color:var(--ink)}
 .list{position:absolute;left:56px;width:368px;top:76px;height:272px;overflow-y:auto;touch-action:pan-y;font:500 20px/32px var(--font)}
@@ -51,6 +54,16 @@ body{font-family:var(--font);color:var(--ink)}
       <button class="target" style="left:246px;top:72px;width:96px;height:96px">96</button>
       <div class="note" style="top:184px">Tap each one. Swipe sideways.</div>
       <div id="log">No gestures yet</div>
+      <button class="next">Next</button>
+    </section>
+    <section class="page" data-name="Store">
+      <div class="info" id="visits"></div>
+      <div class="note" style="top:212px">Close the Space and open it again: the visit count should go up.</div>
+      <button class="next">Next</button>
+    </section>
+    <section class="page" data-name="Sound">
+      <button id="tone">Play tone</button>
+      <div class="note" style="top:212px">While it plays, press the volume rocker up and down. Does the tone get louder and softer?</div>
       <button class="next">Next</button>
     </section>
     <section class="page" data-name="APIs">
@@ -95,6 +108,35 @@ document.querySelectorAll('.target').forEach(b => {
     const now = performance.now(); note((now - lastTap < 320 ? 'Double tap' : 'Tap') + ` on ${b.textContent} px`); lastTap = now; });
   b.addEventListener('pointercancel', () => clearTimeout(longTimer));
 });
+
+// Storage across visits: each load of the Space counts one visit.
+const KEY = 'charm-probe.visits';
+let prev = null, saved = false;
+try { prev = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+const visits = ((prev && prev.n) || 0) + 1;
+try { localStorage.setItem(KEY, JSON.stringify({ n: visits, at: Date.now() })); saved = true; } catch (e) {}
+const when = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+document.getElementById('visits').innerHTML = [
+  ['Visits', String(visits)],
+  ['Last visit', prev && prev.at ? when(prev.at) : 'none saved'],
+  ['Saving', saved ? 'works' : 'failed'],
+].map(([k, v]) => `<div>${k}: <b>${v}</b></div>`).join('');
+
+// Sound: a steady tone through one master gain at 45 %, no compressor or limiter.
+let ac = null, osc = null;
+const toneBtn = document.getElementById('tone');
+function stopTone(){ if (osc) { try { osc.stop(); } catch (e) {} osc = null; } toneBtn.classList.remove('on'); toneBtn.textContent = 'Play tone'; }
+toneBtn.addEventListener('pointerdown', () => {
+  if (osc) { stopTone(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { toneBtn.textContent = 'No audio'; return; }
+  if (!ac) ac = new AC();
+  if (ac.state === 'suspended') ac.resume();
+  const master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination);
+  osc = ac.createOscillator(); osc.type = 'sine'; osc.frequency.value = 440; osc.connect(master); osc.start();
+  toneBtn.classList.add('on'); toneBtn.textContent = 'Stop tone';
+});
+addEventListener('visibilitychange', () => { if (document.hidden) stopTone(); });
+addEventListener('pagehide', stopTone);
 
 // APIs
 const has = v => { try { return !!v(); } catch (e) { return false; } };
