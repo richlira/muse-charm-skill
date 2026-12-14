@@ -7,7 +7,7 @@
 <link rel="icon" href="data:,">
 <title>Pulse</title>
 <style>
-/* Game template for the Muse Charm, 480 x 480 CSS px. Rules: ~/.claude/skills/muse-charm/charm-spec.md
+/* Game template for the Muse Charm, 480 x 480 CSS px. Rules: charm-spec.md in the muse-charm skill
    - The game fills the screen. Never draw a device inside the device.
    - Control: tap anywhere, on pointerdown.
    - The HUD is DOM on top of the canvas: crisp text, and the checker can measure it. */
@@ -41,7 +41,7 @@ const W = 480, SAFE = { x0: 48, y0: 48, x1: 432, y1: 432 }, CAMERA = { x0: 176, 
 const DEBUG = false; // true = draws the safe box (green), band (blue) and camera (red)
 // Pixel art: this demo is vector. For real pixel art, draw on an internal 160 x 160 canvas using only
 // integer-coordinate rectangles (no antialiased arcs) and scale it 3x with
-// image-rendering: pixelated. That is the Pixo Run recipe: ~/.claude/skills/muse-charm/refs/prompt-pixo-run.md
+// image-rendering: pixelated. That is the Pixo Run recipe: refs/prompt-pixo-run.md in the muse-charm skill
 
 // ---------- Screen ----------
 const stage = document.getElementById('stage'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');

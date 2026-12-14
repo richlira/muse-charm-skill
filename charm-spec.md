@@ -7,7 +7,8 @@ Source tags:
 - **[Meta]**: Meta's official spec sheet at meta.com/muse-charm/charm or Meta's announcement.
 - **[Community]**: measured on a real Charm by the community (MIT guide in jdtimothy/muse-charm-apps-demo,
   Dec 6, 2026). A single measured source; other guides repeat the same figures.
-- **[Author]**: a rule from the author, from their app template or from the Pixo Run prompt (which did work on the device).
+- **[Author]**: a rule from the author, from their app template, from the working rules Muse keeps for them, or
+  from the Pixo Run prompt (which did work on the device). A design decision, not a measurement.
 - **[Recommendation]**: a recommendation not measured on the device (from the author's design-systems document, converted to millimeters).
 - **[Derived]**: calculated from the above.
 - **[Muse]**: reported by Muse, from publishing the example Spaces or from building Pixo Run with the author
@@ -105,8 +106,9 @@ If something does not fit, cut it or remove it; never shrink it below the table.
 
 - **Touch**: Pointer Events (`pointerdown`, `pointerup`, `pointercancel`). In games, act on `pointerdown`,
   never on `click`. Tap, double tap and long press (~650 ms) work with the setup above. No hover and no keyboard. [Community]
-- **Swipe**: [Unconfirmed]. The author's template changes pages with a swipe; the Pixo Run prompt says the
-  swipe belongs to the system. Until it is confirmed on the device, games do not use dragging.
+- **Swipe**: apps change pages by swipe only, with no side arrows and no tapping to change pages. [Author]
+  Whether a horizontal swipe always reaches the page is [Unconfirmed]: the Pixo Run prompt says the swipe
+  belongs to the system, and the probe settles it. Until then, games do not use dragging.
 - **No keyboard and no paste**: if an app needs text (a token, an address), enter it on the phone. [Community]
 - **Sound**: route everything through one master GainNode that starts at 0.4 to 0.5, and create or resume
   the AudioContext on the first touch. [Community] Never put a compressor or limiter in the chain: in Pixo
@@ -124,8 +126,9 @@ If something does not fit, cut it or remove it; never shrink it below the table.
   resume with a 3, 2, 1 countdown. [Author]
 - **Saving**: `localStorage` inside try/catch, small data only (best score, settings). It works within a
   visit. [Community] Whether it survives closing and reopening the Space is [Unconfirmed]: Pixo Run's best
-  score did not. [Muse] Design so the app opens fine with nothing saved, and do not promise a saved score
-  until the probe settles it.
+  score did not. [Muse] Design so the app opens fine with nothing saved. Say it plainly: if a best score
+  only lasts for the visit, the result says so, and nothing is called "saved between visits" until it has
+  been checked on the device. [Author]
 
 ## 6. Design that works at 2 inches
 
@@ -139,9 +142,10 @@ If something does not fit, cut it or remove it; never shrink it below the table.
 - **Games**: tapping anywhere is the control. Edge-to-edge background, minimal HUD inside the safe
   box. Pixel art on an internal 160 x 160 canvas (or 120 x 120) scaled 3x (or 4x) without smoothing. The panel
   rescales 480 to 466, so pixels are never exact: at 3x or more it does not show.
-- **Apps**: few pages (5 at most), one task per page. Page name at the top left next to the camera, small
-  dots at the top right with no text, and "Swipe for more" only on the first page. The primary action is
-  anchored at the bottom, inside the safe box. [Author]
+- **Apps**: few pages (5 at most), one task per page. Page name at the top left next to the camera, moved
+  right so it does not hug the curve. Small dots alone at the top right, with no words beside them, and
+  "Swipe for more" only on the first page. No black bar and no band at the bottom covering the design: the
+  space down to y 432 is for content, and the primary action is anchored there, inside the safe box. [Author]
 - **Color**: one accent per screen. Color never goes alone: pair it with a shape or text.
 - **Motion**: animate `transform` and `opacity` at 30 to 60 fps. Pause what is not visible and respect `prefers-reduced-motion`.
 - **Final test**: a photo of the Space on the device at arm's length. A Mac screenshot proves nothing.
@@ -172,3 +176,27 @@ Seen on 2026-12-12, when Sky and Run Lalo were attached in Muse's chat and turne
      start the game. Gameplay is only confirmed on the device.
   3. **Paged apps get false positives**: elements of the pages waiting off screen in the swipe track can be
      flagged as outside the rounded edge or unreachable. Judge geometry page by page, on the visible page.
+
+## 9. Checking without the checker
+
+For an agent that cannot run `scripts/check.py`. Set `DEBUG = true` in the page (the app and game templates
+draw the safe box, the camera zone and the band), look at it at 480 x 480, page by page
+and state by state, then set it back to `false`. The checker's thresholds:
+
+1. Text and controls stay inside the screen shape: nothing cut by a corner (use the table in section 2).
+2. Nothing in the camera zone, x 176 to 304 and y 0 to 64.
+3. Everything read or touched sits inside the safe box, x 48 to 432 and y 48 to 432. Only chrome (page
+   name, dots, status) lives outside it, away from the curve.
+4. Text: 16 px is the floor, 22 px for anything that matters. Below 22 only for non-essential labels.
+5. Touch targets: 48 px is the floor, 64 px comfortable, 96 px for the main action.
+6. Each page name fits in 90 px at 22 px, about 6 letters.
+7. The page itself never scrolls. A long list scrolls inside its own container.
+8. The viewport meta has `width=device-width` and `user-scalable=no`.
+9. `color-scheme` is declared in the meta tag and on `:root`, matching the background: `dark only` on a dark
+   one, `light only` on a light one.
+10. No external fonts, images, scripts or styles. A data request is fine if the app works without it.
+11. No errors in the console, and no local file the page asks for that does not exist.
+12. In a 900 x 600 window, `#stage` ends up centered and 600 x 600 (`fit()`).
+13. Less than 30 % of the screen almost white.
+14. Whatever a canvas draws: centered, nothing in the corners, nothing under the camera, and no device drawn
+    inside the device.

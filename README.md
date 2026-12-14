@@ -1,7 +1,10 @@
-# muse-charm: a Claude Code skill for Muse Charm apps
+# muse-charm: an agent skill for Muse Charm apps
 
-A [Claude Code](https://claude.com/claude-code) skill that builds HTML apps and games (Spaces) for the
-Muse Charm, checks them against the real screen geometry, and writes the message you paste to Muse.
+An agent skill that builds HTML apps and games (Spaces) for the Muse Charm, checks them against the real
+screen geometry, and gets them onto the device. It is a plain `SKILL.md` folder, written for any agent:
+Muse can follow it and create the Space itself, and a coding agent such as
+[Claude Code](https://claude.com/claude-code) can follow it, run the checker, and write the message you
+paste to Muse.
 
 The Charm page sees a 480 x 480 px viewport with corners of radius 144 and the camera at the top center.
 What looks fine in the Mac preview can be 1.5 mm tall in your hand. This skill designs in millimeters.
@@ -15,7 +18,7 @@ screen shape.</sub>
 
 | File | What it does |
 |---|---|
-| `SKILL.md` | The procedure Claude follows: pick a template, build, verify, deliver |
+| `SKILL.md` | The procedure any agent follows: pick a template, build, check, deliver |
 | `charm-spec.md` | Single source of truth: geometry, minimum sizes in mm, page setup, touch, audio, sensors. You can also paste it to Muse |
 | `templates/app.html` | Paged app: swipe, page name and dots next to the camera, five themes |
 | `templates/game.html` | Game: full-screen canvas, tap anywhere, fixed 60 Hz loop, pause with 3-2-1 (demo "Pulse") |
@@ -43,17 +46,36 @@ what the rounded corners clip, red is the camera, green is the safe box, and num
 
 ## Install
 
+### Claude Code
+
 ```
 git clone https://github.com/richlira/muse-charm-skill ~/.claude/skills/muse-charm
 ```
 
-The checker needs [uv](https://docs.astral.sh/uv/). First run only:
+Then ask Claude Code for "a game for my Muse Charm" or "an app for the Charm".
+
+### Muse
+
+Give Muse the URL of this repo and ask it to install the skill as it is, without adapting it. The idea is
+that Muse follows the same rules when it builds a Space on its own and creates the Space directly instead
+of writing a message for itself. Not tested yet: see Status.
+
+### Other agents
+
+The skill is a folder with a `SKILL.md`: put it wherever your agent loads skills, or point the agent at
+`SKILL.md`. Nothing in it depends on one agent.
+
+### The checker
+
+`scripts/check.py` needs Python with Playwright and Pillow. With [uv](https://docs.astral.sh/uv/), first run
+only:
 
 ```
 uv run --with playwright playwright install chromium
 ```
 
-Then ask Claude Code for "a game for my Muse Charm" or "an app for the Charm".
+Without uv: `pip install playwright pillow` and `playwright install chromium`. An agent that cannot run it
+uses the manual list in section 9 of `charm-spec.md`, which follows the same thresholds.
 
 ## Status
 
@@ -62,6 +84,8 @@ Then ask Claude Code for "a game for my Muse Charm" or "an app for the Charm".
   Chromium but have not been photographed on a Charm yet.
 - Both examples are Spaces. On 2026-12-12 they were attached in Muse's chat and, as Muse reported back, it
   published them byte-identical to the file, adding only its own target script (`charm-spec.md`, section 8).
+- Written for any agent since 2026-12-13, but so far it has only run in Claude Code. Installing it in Muse
+  and the manual list in section 9 of `charm-spec.md` (for agents without the checker) are untested.
 - Still missing: a photo on the device of Sky loading the weather and of Run, Lalo being played. Muse's own
   audit cannot confirm either (it blocks external requests and cannot tap a canvas).
 - Still open: whether a horizontal swipe reaches the page, what the system draws at the top and bottom,

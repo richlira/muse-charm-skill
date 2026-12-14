@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Checker for Muse Charm apps and games (480 x 480 CSS px).
 
-Usage:
-  uv run --with playwright --with pillow python ~/.claude/skills/muse-charm/scripts/check.py PATH/index.html [--out DIR]
+Usage, from the skill's folder:
+  uv run --with playwright --with pillow python scripts/check.py PATH/index.html [--out DIR] [--states a,b]
+  (without uv: pip install playwright pillow, then python scripts/check.py ...)
 
 Renders the page like the Charm does (480 x 480, touch, dark mode), walks through its pages if it exposes
 window.charm = {pages, go(i)} (judging only what is on screen in each one) and checks:
