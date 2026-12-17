@@ -54,6 +54,14 @@ git clone https://github.com/richlira/muse-charm-skill ~/.claude/skills/muse-cha
 
 Then ask Claude Code for "a game for my Muse Charm" or "an app for the Charm".
 
+### Codex
+
+```
+git clone https://github.com/richlira/muse-charm-skill ~/.codex/skills/muse-charm
+```
+
+Codex loads skills from `$CODEX_HOME/skills`, which is `~/.codex/skills` by default.
+
 ### Muse
 
 Give Muse the URL of this repo and ask it to install the skill as it is, without adapting it. The idea is
@@ -77,6 +85,18 @@ uv run --with playwright playwright install chromium
 Without uv: `pip install playwright pillow` and `playwright install chromium`. An agent that cannot run it
 uses the manual list in section 9 of `charm-spec.md`, which follows the same thresholds.
 
+## Making an app
+
+1. Ask your agent for it: "a weather app for my Muse Charm" or "a game for the Charm where you jump over
+   rocks". If you have not picked a theme, it asks for one or offers a one-page prototype first.
+2. The agent builds a single `index.html` from a template (paged app or game) at the Charm's real size and
+   checks it. With the checker you also get a contact sheet of every page and state; without it, the agent
+   walks the manual list in section 9 of `charm-spec.md`.
+3. If the agent is Muse, it creates the Space directly. Any other agent gives you the file and a short
+   message: attach the file in Muse's chat, paste the message, and Muse creates the Space as it is.
+4. Open the Space on the Charm. Live data, gameplay, the volume rocker and saving between visits are only
+   confirmed there. If something looks wrong, send the agent a photo and it fixes what shows.
+
 ## Status
 
 - The geometry comes from one community measurement on a real Charm (credited below) plus Meta's spec sheet.
@@ -84,8 +104,9 @@ uses the manual list in section 9 of `charm-spec.md`, which follows the same thr
   Chromium but have not been photographed on a Charm yet.
 - Both examples are Spaces. On 2026-12-12 they were attached in Muse's chat and, as Muse reported back, it
   published them byte-identical to the file, adding only its own target script (`charm-spec.md`, section 8).
-- Written for any agent since 2026-12-13, but so far it has only run in Claude Code. Installing it in Muse
-  and the manual list in section 9 of `charm-spec.md` (for agents without the checker) are untested.
+- Written for any agent since 2026-12-13, but so far it has only run in Claude Code. Running it in Codex,
+  installing it in Muse and the manual list in section 9 of `charm-spec.md` (for agents without the
+  checker) are untested.
 - Still missing: a photo on the device of Sky loading the weather and of Run, Lalo being played. Muse's own
   audit cannot confirm either (it blocks external requests and cannot tap a canvas).
 - Still open: whether a horizontal swipe reaches the page, what the system draws at the top and bottom,
