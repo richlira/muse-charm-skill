@@ -1,4 +1,20 @@
-# muse-charm: an agent skill for Muse Charm apps
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo.svg" alt="muse-charm logo: the Charm screen with its camera and page dots" width="120">
+  </picture>
+</p>
+
+<h1 align="center">muse-charm</h1>
+
+<p align="center">An agent skill for Muse Charm apps</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/license-MIT-E10600?labelColor=111111" alt="License: MIT">
+  <img src="https://img.shields.io/badge/format-Agent_Skill-E10600?labelColor=111111" alt="Format: Agent Skill">
+  <img src="https://img.shields.io/badge/tested_in-Claude_Code-E10600?labelColor=111111" alt="Tested in: Claude Code">
+  <img src="https://img.shields.io/badge/screen-480_%C3%97_480-E10600?labelColor=111111" alt="Screen: 480 x 480">
+</p>
 
 An agent skill that builds HTML apps and games (Spaces) for the Muse Charm, checks them against the real
 screen geometry, and gets them onto the device. It is a plain `SKILL.md` folder, written for any agent:
