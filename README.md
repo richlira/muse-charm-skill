@@ -87,7 +87,7 @@ characters, art and sounds.
 How they were tested, in Chromium only: the ten new examples pass `scripts/check.py` with 0 errors and 0
 warnings in every page and state; Sky and Run, Lalo pass with 0 errors (Sky keeps one warning on purpose, its
 18 px data credit). The five new games carry a `window.charm.test()` that plays them with the game's own rules:
-a bot ran Isle Hop to 800 m on 30 of 30 seeds, Comet to 200 points on 40 of 40 and Lantern Moth through 80 gaps
+a bot ran Isle Hop to 800 m on 100 of 100 seeds, Comet to 200 points on 40 of 40 and Lantern Moth through 80 gaps
 on 40 of 40; Oasis solved levels 1 to 60 by taps alone; and a search over aim and power found par or better on
 all six Fairway holes. Arcs, Exhale, Sprout and Tempo were driven with swipes and taps from a mouse, and Luna
 with swipes. None of the ten new ones has been on a Charm yet (see Status).

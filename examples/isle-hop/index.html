@@ -262,7 +262,8 @@ function step(k, dt, sim){
     if (!c.alive || (sim && k.killed && k.killed.has(c))) continue;
     const cx = crabX(c, k.t), m = sim ? 2 : 0;
     if (k.x + 9 > cx + 2 - m && k.x + 3 < cx + 8 + m && k.y + 14 > c.top - 5 && k.y + 2 < c.top) {
-      if (k.vy > 0 && prevB <= c.top - 2) { k.vy = -150; k.jumps = 1; ev = { stomp: c }; if (sim) { k.killed = new Set(k.killed || []); k.killed.add(c); } }
+      // The bot's margin (m) only widens the danger: a stomp still needs real contact. In the game m is 0.
+      if (k.vy > 0 && prevB <= c.top - 2 && k.x + 9 > cx + 2 && k.x + 3 < cx + 8) { k.vy = -150; k.jumps = 1; ev = { stomp: c }; if (sim) { k.killed = new Set(k.killed || []); k.killed.add(c); } }
       else return 'crab';
     }
   }
