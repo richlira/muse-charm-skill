@@ -58,14 +58,14 @@ characters, art and sounds.
 
 <table>
 <tr>
-<td align="center" width="33%"><a href="examples/isle-hop/index.html"><img src="docs/cards/isle-hop.png" width="240" alt="Isle Hop on the Charm screen"></a><br><b>Isle Hop</b><br><sub>16-bit style platformer at sunset. Tap to jump, tap again in the air to jump twice; stomp crabs, dodge urchins</sub></td>
-<td align="center" width="33%"><a href="examples/comet/index.html"><img src="docs/cards/comet.png" width="240" alt="Comet on the Charm screen"></a><br><b>Comet</b><br><sub>One-tap arcade: switch orbit around an eclipse to dodge rocks and catch stardust</sub></td>
-<td align="center" width="33%"><a href="examples/oasis/index.html"><img src="docs/cards/oasis.png" width="240" alt="Oasis on the Charm screen"></a><br><b>Oasis</b><br><sub>Turn sandstone channels until the spring reaches every palm. Every level is solvable by construction</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/isle-hop/index.html"><img src="docs/cards/isle-hop.png" width="240" alt="Isle Hop on the Charm screen"></a><br><b>Isle Hop</b><br><sub>16-bit style platformer at sunset. Tap to jump, tap again in the air to jump twice; stomp crabs, dodge urchins</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/comet/index.html"><img src="docs/cards/comet.png" width="240" alt="Comet on the Charm screen"></a><br><b>Comet</b><br><sub>One-tap arcade: switch orbit around an eclipse to dodge rocks and catch stardust</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/oasis/index.html"><img src="docs/cards/oasis.png" width="240" alt="Oasis on the Charm screen"></a><br><b>Oasis</b><br><sub>Turn sandstone channels until the spring reaches every palm. Every level is solvable by construction</sub></td>
 </tr>
 <tr>
-<td align="center" width="33%"><a href="examples/fairway/index.html"><img src="docs/cards/fairway.png" width="240" alt="Fairway on the Charm screen"></a><br><b>Fairway</b><br><sub>One-touch mini golf in pixel art: six hand-made holes. Stop the aim, then the power</sub></td>
-<td align="center" width="33%"><a href="examples/lantern/index.html"><img src="docs/cards/lantern.png" width="240" alt="Lantern Moth on the Charm screen"></a><br><b>Lantern Moth</b><br><sub>Flap a glowing moth through a dark crystal cave, one gap at a time</sub></td>
-<td align="center" width="33%"><a href="examples/run-lalo/index.html"><img src="docs/cards/run-lalo.png" width="240" alt="Run, Lalo on the Charm screen"></a><br><b>Run, Lalo</b><br><sub>Pixel-art auto-runner: tap to jump, hold to jump higher, coins and a best score</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/fairway/index.html"><img src="docs/cards/fairway.png" width="240" alt="Fairway on the Charm screen"></a><br><b>Fairway</b><br><sub>One-touch mini golf in pixel art: six hand-made holes. Stop the aim, then the power</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/lantern/index.html"><img src="docs/cards/lantern.png" width="240" alt="Lantern Moth on the Charm screen"></a><br><b>Lantern Moth</b><br><sub>Flap a glowing moth through a dark crystal cave, one gap at a time</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/run-lalo/index.html"><img src="docs/cards/run-lalo.png" width="240" alt="Run, Lalo on the Charm screen"></a><br><b>Run, Lalo</b><br><sub>Pixel-art auto-runner: tap to jump, hold to jump higher, coins and a best score</sub></td>
 </tr>
 </table>
 
@@ -73,14 +73,14 @@ characters, art and sounds.
 
 <table>
 <tr>
-<td align="center" width="33%"><a href="examples/sky/index.html"><img src="docs/cards/sky.png" width="240" alt="Sky on the Charm screen"></a><br><b>Sky</b><br><sub>Weather in four pages, live from <a href="https://open-meteo.com">Open-Meteo</a> (free, no key) and cached for offline use</sub></td>
-<td align="center" width="33%"><a href="examples/luna/index.html"><img src="docs/cards/luna.png" width="240" alt="Luna on the Charm screen"></a><br><b>Luna</b><br><sub>Tonight's Moon, the whole cycle and the next four phases, computed on the device</sub></td>
-<td align="center" width="33%"><a href="examples/arcs/index.html"><img src="docs/cards/arcs.png" width="240" alt="Arcs on the Charm screen"></a><br><b>Arcs</b><br><sub>Four watch faces: rings, bold digits, an analog dial and the time in words</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/sky/index.html"><img src="docs/cards/sky.png" width="240" alt="Sky on the Charm screen"></a><br><b>Sky</b><br><sub>Weather in four pages, live from <a href="https://open-meteo.com">Open-Meteo</a> (free, no key) and cached for offline use</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/luna/index.html"><img src="docs/cards/luna.png" width="240" alt="Luna on the Charm screen"></a><br><b>Luna</b><br><sub>Tonight's Moon, the whole cycle and the next four phases, computed on the device</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/arcs/index.html"><img src="docs/cards/arcs.png" width="240" alt="Arcs on the Charm screen"></a><br><b>Arcs</b><br><sub>Four watch faces: rings, bold digits, an analog dial and the time in words</sub></td>
 </tr>
 <tr>
-<td align="center" width="33%"><a href="examples/exhale/index.html"><img src="docs/cards/exhale.png" width="240" alt="Exhale on the Charm screen"></a><br><b>Exhale</b><br><sub>Guided breathing in four paces, with a vibration at every change so it works eyes closed</sub></td>
-<td align="center" width="33%"><a href="examples/sprout/index.html"><img src="docs/cards/sprout.png" width="240" alt="Sprout on the Charm screen"></a><br><b>Sprout</b><br><sub>Focus timer: a plant grows while you work and blooms at the end, then joins the garden</sub></td>
-<td align="center" width="33%"><a href="examples/tempo/index.html"><img src="docs/cards/tempo.png" width="240" alt="Tempo on the Charm screen"></a><br><b>Tempo</b><br><sub>Metronome with tap tempo, four meters and an optional beat on your wrist</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/exhale/index.html"><img src="docs/cards/exhale.png" width="240" alt="Exhale on the Charm screen"></a><br><b>Exhale</b><br><sub>Guided breathing in four paces, with a vibration at every change so it works eyes closed</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/sprout/index.html"><img src="docs/cards/sprout.png" width="240" alt="Sprout on the Charm screen"></a><br><b>Sprout</b><br><sub>Focus timer: a plant grows while you work and blooms at the end, then joins the garden</sub></td>
+<td align="center" valign="top" width="33%"><a href="examples/tempo/index.html"><img src="docs/cards/tempo.png" width="240" alt="Tempo on the Charm screen"></a><br><b>Tempo</b><br><sub>Metronome with tap tempo, four meters and an optional beat on your wrist</sub></td>
 </tr>
 </table>
 
