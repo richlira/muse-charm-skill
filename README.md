@@ -95,7 +95,7 @@ The skill is a folder with a `SKILL.md`: put it wherever your agent loads skills
 only:
 
 ```
-uv run --with playwright playwright install chromium
+uv run --with playwright playwright install --with-deps chromium
 ```
 
 Without uv: `pip install playwright pillow` and `playwright install chromium`. An agent that cannot run it
