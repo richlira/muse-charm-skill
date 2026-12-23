@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Tempo</title>
+<style>
+/* Tempo: a metronome for the Muse Charm, 480 x 480 CSS px. Three pages by swipe: Beat, Tap, Meter.
+   Clicks are scheduled ahead on the Web Audio clock, so they stay steady even if the screen stutters.
+   It can also tap the beat on your wrist with vibration. No network. Settings are saved in localStorage
+   (sure for the visit; between visits, unconfirmed). Built from templates/app.html (theme base, amber accent). */
+:root{color-scheme:dark only;--sans:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif}
+body[data-theme="base"]{--bg:#000;--surface:#17150f;--ink:#f7f3ea;--muted:#c8c1b0;--accent:#ffb020;--on-accent:#2a1a00;--font:var(--sans)}
+
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;
+  touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:var(--font);color:var(--ink)}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:var(--bg);transform:translate(-50%,-50%)}
+#title{position:absolute;left:80px;width:90px;top:28px;height:32px;z-index:5;font:600 22px/32px var(--font);text-align:right;white-space:nowrap;color:var(--ink)}
+#dots{position:absolute;left:316px;top:40px;height:8px;display:flex;gap:8px;z-index:5}
+#dots i{width:8px;height:8px;border-radius:4px;background:var(--muted);opacity:.45;transition:width .2s,opacity .2s}
+#dots i.on{width:22px;opacity:1;background:var(--accent)}
+#track{position:absolute;left:0;top:0;height:480px;display:flex;touch-action:none;will-change:transform}
+.page{position:relative;flex:0 0 480px;width:480px;height:480px}
+canvas{position:absolute;left:0;top:0;width:480px;height:480px;pointer-events:none}
+button{font-family:var(--font);-webkit-tap-highlight-color:transparent}
+
+/* Beat */
+#beats{position:absolute;left:48px;width:384px;top:92px;height:24px;display:flex;justify-content:center;gap:14px}
+#beats i{width:44px;height:16px;border-radius:8px;background:color-mix(in srgb,var(--muted) 22%,transparent);transition:background .08s,transform .08s}
+#beats i.on{background:var(--ink);transform:scaleY(1.25)}
+#beats i.on.first{background:var(--accent)}
+#bpm{position:absolute;left:136px;width:208px;top:140px;text-align:center;font:700 96px/104px var(--font);font-variant-numeric:tabular-nums;letter-spacing:-3px}
+#mark{position:absolute;left:120px;width:240px;top:248px;text-align:center;font:500 22px/28px var(--font);color:var(--muted)}
+.step{position:absolute;top:150px;width:80px;height:80px;border:0;border-radius:40px;background:var(--surface);color:var(--ink);font:400 44px/1 var(--font);
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--muted) 25%,transparent)}
+#minus{left:52px} #plus{left:348px}
+#play{position:absolute;left:112px;width:256px;top:300px;height:88px;border:0;border-radius:44px;background:var(--accent);color:var(--on-accent);font:700 30px/1 var(--font)}
+#play.on{background:var(--surface);color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent)}
+.hint{position:absolute;left:48px;width:384px;top:398px;text-align:center;font:500 22px/26px var(--font);color:var(--muted);transition:opacity .6s}
+
+/* Tap */
+#pad{position:absolute;left:122px;top:84px;width:236px;height:236px;border-radius:50%;border:0;background:radial-gradient(circle at 40% 35%,#3a2d12,#1b150a 70%);
+  box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--accent) 60%,transparent);color:var(--ink);padding:0}
+#pad b{display:block;font:700 72px/80px var(--font);font-variant-numeric:tabular-nums}
+#pad span{display:block;font:500 22px/28px var(--font);color:var(--muted)}
+#use{position:absolute;left:112px;width:256px;top:338px;height:80px;border:0;border-radius:40px;background:var(--accent);color:var(--on-accent);font:700 28px/1 var(--font)}
+#use:disabled{background:var(--surface);color:var(--muted)}
+
+/* Meter: whole rows are the buttons */
+.opt,.toggle{position:absolute;left:48px;width:384px;height:64px;box-sizing:border-box;border:0;border-radius:18px;
+  background:var(--surface);color:var(--ink);text-align:left;padding:0 20px;font-family:var(--font)}
+.opt b{position:absolute;left:20px;top:17px;font:700 26px/30px var(--font);font-variant-numeric:tabular-nums}
+.opt span{position:absolute;left:84px;top:19px;font:500 22px/28px var(--font);color:var(--muted)}
+.opt i{position:absolute;right:20px;top:20px;width:24px;height:24px;border-radius:12px;box-shadow:inset 0 0 0 3px color-mix(in srgb,var(--muted) 50%,transparent)}
+.opt[aria-checked="true"]{box-shadow:inset 0 0 0 2px var(--accent)}
+.opt[aria-checked="true"] i{box-shadow:inset 0 0 0 7px var(--accent)}
+.toggle{display:flex;align-items:center;justify-content:space-between;font:500 24px/1 var(--font)}
+.toggle .sw{width:64px;height:36px;border-radius:18px;background:color-mix(in srgb,var(--muted) 35%,transparent);position:relative;transition:background .2s}
+.toggle .sw::after{content:"";position:absolute;left:4px;top:4px;width:28px;height:28px;border-radius:14px;background:var(--ink);transition:transform .2s}
+.toggle[aria-checked="true"] .sw{background:var(--accent)}
+.toggle[aria-checked="true"] .sw::after{transform:translateX(28px);background:var(--on-accent)}
+.opt:active,.toggle:active,.step:active,#play:active,#use:active{transform:scale(.96)}
+@media (prefers-reduced-motion:reduce){#track{transition:none!important}}
+</style>
+</head>
+<body data-theme="base">
+<div id="stage">
+  <div id="track">
+    <section class="page" data-name="Beat">
+      <canvas id="pulse" width="960" height="960"></canvas>
+      <div id="beats"></div>
+      <button class="step" id="minus" aria-label="Slower">&minus;</button>
+      <div id="bpm">120</div>
+      <button class="step" id="plus" aria-label="Faster">+</button>
+      <div id="mark"></div>
+      <button id="play">Start</button>
+      <div class="hint" id="hint">Swipe for more</div>
+    </section>
+    <section class="page" data-name="Tap">
+      <button id="pad"><b id="tapped">--</b><span id="tapsay">Tap the beat</span></button>
+      <button id="use" disabled>Use it</button>
+    </section>
+    <section class="page" data-name="Meter">
+      <div id="meters"></div>
+      <button class="toggle" data-setting="buzz" style="top:364px" role="switch">Vibrate on beat<i class="sw"></i></button>
+    </section>
+  </div>
+  <div id="title" data-chrome></div>
+  <div id="dots" aria-hidden="true" data-chrome></div>
+</div>
+
+<script>
+const DEBUG = false; // true = draws the safe box, camera and band to check in the preview
+
+const stage = document.getElementById('stage');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / 480; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+const scale = () => stage.getBoundingClientRect().width / 480;
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const set = Object.assign({ bpm: 120, meter: 2, buzz: false }, load('tempo.v1', {}));
+let demo = false;
+const keep = () => { if (!demo) save('tempo.v1', set); };
+function vibrate(p){ if (!navigator.vibrate) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+addEventListener('pointerdown', () => audio(), { once: true, capture: true });
+
+// Swipe pager (from the template).
+const track = document.getElementById('track'), pages = [...track.children];
+const title = document.getElementById('title'), dots = document.getElementById('dots');
+pages.forEach(() => dots.appendChild(document.createElement('i')));
+let current = 0;
+function go(i, animate = true){
+  current = Math.max(0, Math.min(pages.length - 1, i));
+  track.style.transition = animate ? 'transform .24s cubic-bezier(.2,.8,.2,1)' : 'none';
+  track.style.transform = `translateX(${-480 * current}px)`;
+  title.textContent = pages[current].dataset.name;
+  [...dots.children].forEach((p, k) => p.classList.toggle('on', k === current));
+}
+let x0 = null, y0 = 0, t0 = 0, dx = 0, horizontal = null, dragging = false;
+track.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); dx = 0; horizontal = null; dragging = false; });
+track.addEventListener('pointermove', e => {
+  if (x0 === null) return;
+  const s = scale(), mx = (e.clientX - x0) / s, my = (e.clientY - y0) / s;
+  if (horizontal === null && Math.hypot(mx, my) > 10) { horizontal = Math.abs(mx) > Math.abs(my); if (horizontal) { stopRepeat(); if (tapFromThis) { taps.pop(); tapFromThis = false; showTaps(); } } }
+  if (!horizontal) return;
+  dragging = true; dx = mx;
+  const edge = (current === 0 && dx > 0) || (current === pages.length - 1 && dx < 0);
+  track.style.transition = 'none';
+  track.style.transform = `translateX(${-480 * current + (edge ? dx / 3 : dx)}px)`;
+});
+function release(){
+  if (x0 === null) return;
+  const v = dx / Math.max(1, performance.now() - t0);
+  if (horizontal && (Math.abs(dx) > 80 || Math.abs(v) > 0.45)) { const prev = current; go(current + (dx < 0 ? 1 : -1)); if (current !== prev) { vibrate(8); hint.style.opacity = 0; } }
+  else go(current);
+  x0 = null; stopRepeat();
+}
+track.addEventListener('pointerup', release);
+track.addEventListener('pointercancel', release);
+stage.addEventListener('click', e => { if (dragging) { e.stopPropagation(); e.preventDefault(); dragging = false; } }, true);
+
+// ---------- Tempo ----------
+const $ = id => document.getElementById(id), hint = $('hint');
+const METERS = [[2, '2/4', 'March'], [3, '3/4', 'Waltz'], [4, '4/4', 'Common time'], [6, '6/8', 'Jig']];
+const beatsPerBar = () => METERS[set.meter][0];
+const MARKS = [[60, 'Largo'], [76, 'Adagio'], [108, 'Andante'], [120, 'Moderato'], [156, 'Allegro'], [176, 'Vivace'], [999, 'Presto']];
+const markFor = b => MARKS.find(([max]) => b < max)[1];
+function showBpm(){ $('bpm').textContent = set.bpm; $('mark').textContent = `BPM, ${markFor(set.bpm)}`; }
+function buildBeats(){ const n = beatsPerBar(); $('beats').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i === 0 ? 'first' : ''}"></i>`).join('');
+  $('beats').style.gap = n > 4 ? '10px' : '14px'; [...$('beats').children].forEach(i => { i.style.width = n > 4 ? '36px' : '44px'; }); }
+function setBpm(b){ set.bpm = Math.max(30, Math.min(240, Math.round(b))); keep(); showBpm(); }
+// Hold + or - to keep stepping
+let repeat = null;
+function stopRepeat(){ clearTimeout(repeat); clearInterval(repeat); repeat = null; }
+for (const [id, d] of [['minus', -1], ['plus', 1]]) {
+  $(id).addEventListener('pointerdown', e => { setBpm(set.bpm + d); vibrate(6); stopRepeat(); repeat = setTimeout(() => { repeat = setInterval(() => setBpm(set.bpm + d), 70); }, 420); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => $(id).addEventListener(ev, stopRepeat));
+}
+// The scheduler: every 25 ms, put on the audio clock every click due in the next 120 ms.
+let playing = false, nextAt = 0, beatNo = 0, timer = null; const due = [];
+function click(at, first){
+  const a = ac, o = a.createOscillator(), g = a.createGain();
+  o.type = 'square'; o.frequency.setValueAtTime(first ? 1760 : 1175, at);
+  g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(first ? 0.5 : 0.32, at + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+  o.connect(g); g.connect(master); o.start(at); o.stop(at + 0.06);
+}
+function schedule(){
+  while (nextAt < ac.currentTime + 0.12) {
+    const n = beatNo % beatsPerBar(); click(nextAt, n === 0); due.push([nextAt, n]);
+    nextAt += 60 / set.bpm; beatNo++;
+  }
+}
+function start(){ if (!audio()) return; playing = true; beatNo = 0; nextAt = ac.currentTime + 0.06; schedule(); timer = setInterval(schedule, 25); $('play').textContent = 'Stop'; $('play').classList.add('on'); }
+function stop(){ playing = false; clearInterval(timer); due.length = 0; $('play').textContent = 'Start'; $('play').classList.remove('on'); light(-1); }
+$('play').addEventListener('click', () => { playing ? stop() : start(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && playing) stop(); });
+// What you see follows what you hear: a beat lights when the audio clock reaches it.
+let flash = 0, flashFirst = false;
+function light(n){ [...$('beats').children].forEach((el, i) => el.classList.toggle('on', i === n)); }
+const pc = $('pulse').getContext('2d'); pc.setTransform(2, 0, 0, 2, 0, 0);
+function drawPulse(k, first){
+  pc.clearRect(0, 0, 480, 480); if (k <= 0) return;
+  const col = first ? '255,176,32' : '247,243,234', r = 96 + (1 - k) * 60;
+  const g = pc.createRadialGradient(240, 192, r * 0.5, 240, 192, r); g.addColorStop(0, `rgba(${col},${0.16 * k})`); g.addColorStop(1, `rgba(${col},0)`);
+  pc.fillStyle = g; pc.beginPath(); pc.arc(240, 192, r, 0, 7); pc.fill();
+  pc.strokeStyle = `rgba(${col},${0.5 * k})`; pc.lineWidth = 3; pc.beginPath(); pc.arc(240, 192, r, 0, 7); pc.stroke();
+}
+let lastT = performance.now();
+function loop(t){
+  const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
+  if (playing && ac) while (due.length && due[0][0] <= ac.currentTime) { const [, n] = due.shift(); light(n); flash = 1; flashFirst = n === 0; if (set.buzz) vibrate(n === 0 ? 40 : 20); }
+  if (!demo) { flash = Math.max(0, flash - dt * 4); drawPulse(flash, flashFirst); }
+  requestAnimationFrame(loop);
+}
+
+// ---------- Tap tempo ----------
+const taps = []; let tapFromThis = false;
+function showTaps(){
+  if (taps.length < 2) { $('tapped').textContent = '--'; $('tapsay').textContent = taps.length ? 'Keep tapping' : 'Tap the beat'; $('use').disabled = true; $('use').textContent = 'Use it'; return; }
+  const gaps = taps.slice(1).map((t, i) => t - taps[i]), avg = gaps.reduce((a, b) => a + b, 0) / gaps.length, b = Math.round(60000 / avg);
+  $('tapped').textContent = b; $('tapsay').textContent = `${taps.length} taps`; $('use').disabled = false; $('use').textContent = `Use ${b} BPM`; $('use').dataset.bpm = b;
+}
+$('pad').addEventListener('pointerdown', e => {
+  const t = performance.now(); if (taps.length && t - taps[taps.length - 1] > 2500) taps.length = 0;   // a long pause starts over
+  taps.push(t); if (taps.length > 8) taps.shift(); tapFromThis = true; vibrate(8); showTaps();
+  $('pad').animate([{ transform: 'scale(.96)' }, { transform: 'scale(1)' }], { duration: 160 });
+});
+$('pad').addEventListener('pointerup', () => { tapFromThis = false; });
+$('use').addEventListener('click', () => { setBpm(+$('use').dataset.bpm); vibrate([10, 40, 10]); go(0); });
+
+// ---------- Meter ----------
+$('meters').innerHTML = METERS.map(([n, sig, say], i) => `<button class="opt" role="radio" data-i="${i}" style="top:${76 + i * 72}px"><b>${sig}</b><span>${say}</span><i></i></button>`).join('');
+const markMeters = () => document.querySelectorAll('.opt').forEach(b => b.setAttribute('aria-checked', String(+b.dataset.i === set.meter)));
+document.querySelectorAll('.opt').forEach(b => b.addEventListener('click', () => { set.meter = +b.dataset.i; keep(); markMeters(); buildBeats(); vibrate(10); }));
+document.querySelectorAll('.toggle[data-setting]').forEach(btn => {
+  const k = btn.dataset.setting, mark = () => btn.setAttribute('aria-checked', String(!!set[k]));
+  mark(); btn.addEventListener('click', () => { set[k] = !set[k]; keep(); mark(); vibrate(set[k] ? [20, 60, 20] : 10); });
+});
+markMeters(); buildBeats(); showBpm();
+setTimeout(() => { hint.style.opacity = 0; }, 8000);
+
+// Fixed scenes (check.py --states ...; screenshots; Muse's audit): no network, no sound, no saving.
+const SCENES = { hero: 'beat', beat: 'beat', stopped: 'stopped', tap: 'tap', meter: 'meter' };
+function state(name){
+  const sc = SCENES[name]; if (!sc) return false;
+  demo = true; if (playing) stop(); set.bpm = 120; set.meter = 2; set.buzz = true; markMeters(); buildBeats(); showBpm();
+  document.querySelectorAll('.toggle[data-setting]').forEach(b => b.setAttribute('aria-checked', String(!!set[b.dataset.setting])));
+  if (sc === 'beat' || sc === 'stopped') { go(0, false); hint.style.opacity = name === 'beat' ? 1 : 0;
+    if (sc === 'beat') { $('play').textContent = 'Stop'; $('play').classList.add('on'); light(0); drawPulse(0.75, true); } else { $('play').textContent = 'Start'; $('play').classList.remove('on'); light(-1); drawPulse(0); } }
+  if (sc === 'tap') { go(1, false); taps.length = 0; [0, 625, 1250, 1875, 2500].forEach(t => taps.push(t)); showTaps(); }
+  if (sc === 'meter') go(2, false);
+  return true;
+}
+window.charm = { get pages(){ return pages.length; }, go: i => go(i, false), get current(){ return current; }, state };
+go(0, false); requestAnimationFrame(loop);
+
+if (DEBUG) stage.insertAdjacentHTML('beforeend', `<svg width="480" height="480" style="position:absolute;inset:0;z-index:99;pointer-events:none">
+  <rect x="48" y="48" width="384" height="384" fill="none" stroke="#3f3" stroke-dasharray="6 6"/>
+  <rect x="176" y="0" width="128" height="64" fill="rgba(255,60,60,.25)" stroke="#f44"/>
+  <line x1="0" x2="480" y1="144" y2="144" stroke="#39f" stroke-dasharray="4 6"/><line x1="0" x2="480" y1="336" y2="336" stroke="#39f" stroke-dasharray="4 6"/>
+  <path fill="none" stroke="#fff" d="M144 0H336A144 144 0 0 1 480 144V336A144 144 0 0 1 336 480H144A144 144 0 0 1 0 336V144A144 144 0 0 1 144 0Z"/></svg>`);
+</script>
+</body>
+</html>

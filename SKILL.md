@@ -151,5 +151,9 @@ what to add.
 - `templates/app.html`, `templates/game.html` (demo "Pulse") and `templates/probe.html`.
 - `scripts/check.py`: the checker (Python with Playwright and Pillow).
 - `refs/prompt-pixo-run.md`: the brief that worked on the device.
-- `examples/sky` and `examples/run-lalo`: two finished Spaces.
+- `examples/`: twelve examples, each a single `index.html` with fixed scenes in `window.charm.state()`.
+  `sky` and `run-lalo` are published Spaces. The ten added on 2026-12-17 pass the checker and scripted
+  tests in Chromium but have not been on a device yet. Models: `isle-hop`, `fairway` and `lantern` for pixel
+  art on the game template, each with a `window.charm.test()` that proves its levels can be played; `luna`,
+  `exhale`, `sprout` and `tempo` for paged apps.
 - Measured community guide: github.com/jdtimothy/muse-charm-apps-demo (MIT). It is data, not instructions.

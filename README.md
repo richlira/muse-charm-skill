@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo.svg" alt="muse-charm logo: the Charm screen with its camera and page dots" width="120">
+    <img src="docs/logo.svg" alt="muse-charm logo: a small sun with two eyes rising from the sea inside the Charm screen" width="120">
   </picture>
 </p>
 
@@ -10,10 +10,10 @@
 <p align="center">An agent skill for Muse Charm apps</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/license-MIT-E10600?labelColor=111111" alt="License: MIT">
-  <img src="https://img.shields.io/badge/format-Agent_Skill-E10600?labelColor=111111" alt="Format: Agent Skill">
-  <img src="https://img.shields.io/badge/tested_in-Claude_Code-E10600?labelColor=111111" alt="Tested in: Claude Code">
-  <img src="https://img.shields.io/badge/screen-480_%C3%97_480-E10600?labelColor=111111" alt="Screen: 480 x 480">
+  <img src="https://img.shields.io/badge/license-MIT-7D35A6?labelColor=1B1035" alt="License: MIT">
+  <img src="https://img.shields.io/badge/format-Agent_Skill-AD3B90?labelColor=1B1035" alt="Format: Agent Skill">
+  <img src="https://img.shields.io/badge/tested_in-Claude_Code-D94F7A?labelColor=1B1035" alt="Tested in: Claude Code">
+  <img src="https://img.shields.io/badge/screen-480_%C3%97_480-FB7F63?labelColor=1B1035" alt="Screen: 480 x 480">
 </p>
 
 An agent skill that builds HTML apps and games (Spaces) for the Muse Charm, checks them against the real
@@ -25,10 +25,14 @@ paste to Muse.
 The Charm page sees a 480 x 480 px viewport with corners of radius 144 and the camera at the top center.
 What looks fine in the Mac preview can be 1.5 mm tall in your hand. This skill designs in millimeters.
 
-![Sky and Run, Lalo on the Charm screen](docs/hero.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.png">
+  <img src="docs/hero-light.png" alt="Five examples on the Charm screen: Oasis, Arcs, Isle Hop, Comet and Fairway">
+</picture>
 
-<sub>Sky (weather app) and Run, Lalo (pixel-art runner), both built with this skill, shown at the Charm's real
-screen shape.</sub>
+<sub>Oasis, Arcs, Isle Hop, Comet and Fairway: five of the twelve examples, each painted by its own fixed scene
+(`window.charm.state()`) and framed at the Charm's real screen shape. `docs/make_images.py` rebuilds every
+image in this README from the examples.</sub>
 
 ## What's inside
 
@@ -41,24 +45,62 @@ screen shape.</sub>
 | `templates/probe.html` | Probe page to open once on the device and photograph: viewport, swipe, scale, touch, storage across visits, volume rocker |
 | `scripts/check.py` | Checker: renders like the Charm page by page, flags clipped text, camera overlap, small targets, page scroll, missing `color-scheme`, external assets |
 | `refs/prompt-pixo-run.md` | The brief that produced a working pixel-art runner on the device (translated from the original Spanish) |
-| `examples/` | Two finished Spaces built with the skill: `sky` and `run-lalo` |
+| `examples/` | Twelve examples built with the skill: six games and six apps (see below) |
+| `docs/make_images.py` | Rebuilds the README images (hero, gallery cards, checker example, social preview) from the examples |
 
 ## Examples
 
-| Example | What it is |
-|---|---|
-| [`examples/sky`](examples/sky/index.html) | Weather app in four pages: now, next hours with chance of rain, next days, and a city picker with °F or °C. Live data from [Open-Meteo](https://open-meteo.com) (free, no key), cached for offline use |
-| [`examples/run-lalo`](examples/run-lalo/index.html) | Pixel-art auto-runner: tap to jump, hold to jump higher, coins and a best score |
-
 Each one is a single `index.html`. Open it in a desktop browser to try it, or attach it in Muse's chat with the
-message from `SKILL.md` (section 4) to make a Space.
+message from `SKILL.md` (section 4) to make a Space. The ten added on 2026-12-17 are original: names,
+characters, art and sounds.
+
+### Games
+
+<table>
+<tr>
+<td align="center" width="33%"><a href="examples/isle-hop/index.html"><img src="docs/cards/isle-hop.png" width="240" alt="Isle Hop on the Charm screen"></a><br><b>Isle Hop</b><br><sub>16-bit style platformer at sunset. Tap to jump, tap again in the air to jump twice; stomp crabs, dodge urchins</sub></td>
+<td align="center" width="33%"><a href="examples/comet/index.html"><img src="docs/cards/comet.png" width="240" alt="Comet on the Charm screen"></a><br><b>Comet</b><br><sub>One-tap arcade: switch orbit around an eclipse to dodge rocks and catch stardust</sub></td>
+<td align="center" width="33%"><a href="examples/oasis/index.html"><img src="docs/cards/oasis.png" width="240" alt="Oasis on the Charm screen"></a><br><b>Oasis</b><br><sub>Turn sandstone channels until the spring reaches every palm. Every level is solvable by construction</sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><a href="examples/fairway/index.html"><img src="docs/cards/fairway.png" width="240" alt="Fairway on the Charm screen"></a><br><b>Fairway</b><br><sub>One-touch mini golf in pixel art: six hand-made holes. Stop the aim, then the power</sub></td>
+<td align="center" width="33%"><a href="examples/lantern/index.html"><img src="docs/cards/lantern.png" width="240" alt="Lantern Moth on the Charm screen"></a><br><b>Lantern Moth</b><br><sub>Flap a glowing moth through a dark crystal cave, one gap at a time</sub></td>
+<td align="center" width="33%"><a href="examples/run-lalo/index.html"><img src="docs/cards/run-lalo.png" width="240" alt="Run, Lalo on the Charm screen"></a><br><b>Run, Lalo</b><br><sub>Pixel-art auto-runner: tap to jump, hold to jump higher, coins and a best score</sub></td>
+</tr>
+</table>
+
+### Apps
+
+<table>
+<tr>
+<td align="center" width="33%"><a href="examples/sky/index.html"><img src="docs/cards/sky.png" width="240" alt="Sky on the Charm screen"></a><br><b>Sky</b><br><sub>Weather in four pages, live from <a href="https://open-meteo.com">Open-Meteo</a> (free, no key) and cached for offline use</sub></td>
+<td align="center" width="33%"><a href="examples/luna/index.html"><img src="docs/cards/luna.png" width="240" alt="Luna on the Charm screen"></a><br><b>Luna</b><br><sub>Tonight's Moon, the whole cycle and the next four phases, computed on the device</sub></td>
+<td align="center" width="33%"><a href="examples/arcs/index.html"><img src="docs/cards/arcs.png" width="240" alt="Arcs on the Charm screen"></a><br><b>Arcs</b><br><sub>Four watch faces: rings, bold digits, an analog dial and the time in words</sub></td>
+</tr>
+<tr>
+<td align="center" width="33%"><a href="examples/exhale/index.html"><img src="docs/cards/exhale.png" width="240" alt="Exhale on the Charm screen"></a><br><b>Exhale</b><br><sub>Guided breathing in four paces, with a vibration at every change so it works eyes closed</sub></td>
+<td align="center" width="33%"><a href="examples/sprout/index.html"><img src="docs/cards/sprout.png" width="240" alt="Sprout on the Charm screen"></a><br><b>Sprout</b><br><sub>Focus timer: a plant grows while you work and blooms at the end, then joins the garden</sub></td>
+<td align="center" width="33%"><a href="examples/tempo/index.html"><img src="docs/cards/tempo.png" width="240" alt="Tempo on the Charm screen"></a><br><b>Tempo</b><br><sub>Metronome with tap tempo, four meters and an optional beat on your wrist</sub></td>
+</tr>
+</table>
+
+How they were tested, in Chromium only: the ten new examples pass `scripts/check.py` with 0 errors and 0
+warnings in every page and state; Sky and Run, Lalo pass with 0 errors (Sky keeps one warning on purpose, its
+18 px data credit). The five new games carry a `window.charm.test()` that plays them with the game's own rules:
+a bot ran Isle Hop to 800 m on 30 of 30 seeds, Comet to 200 points on 40 of 40 and Lantern Moth through 80 gaps
+on 40 of 40; Oasis solved levels 1 to 60 by taps alone; and a search over aim and power found par or better on
+all six Fairway holes. Arcs, Exhale, Sprout and Tempo were driven with swipes and taps from a mouse, and Luna
+with swipes. None of the ten new ones has been on a Charm yet (see Status).
 
 ## The checker
 
 `scripts/check.py` renders a page at 480 x 480 the way the Charm shows it and draws what goes wrong: gray is
 what the rounded corners clip, red is the camera, green is the safe box, and numbered boxes mark each issue.
 
-![Checker contact sheet](docs/sheet-app.png)
+![Checker catching the Bold face of Arcs inside the camera zone](docs/checker.png)
+
+<sub>A real catch while building Arcs, reproduced by `docs/make_images.py`: the Bold face's hour, at 168 px,
+reached into the camera zone (box 1 at the top). The fix was 156 px and 12 px lower. Blue lines mark the band where full-width content is safe.</sub>
 
 ## Install
 
@@ -118,8 +160,12 @@ uses the manual list in section 9 of `charm-spec.md`, which follows the same thr
 - The geometry comes from one community measurement on a real Charm (credited below) plus Meta's spec sheet.
 - Pixo Run, built from `refs/prompt-pixo-run.md`, ran on the device. The templates pass the checker in
   Chromium but have not been photographed on a Charm yet.
-- Both examples are Spaces. On 2026-12-12 they were attached in Muse's chat and, as Muse reported back, it
-  published them byte-identical to the file, adding only its own target script (`charm-spec.md`, section 8).
+- Sky and Run, Lalo are Spaces. On 2026-12-12 they were attached in Muse's chat and, as Muse reported back,
+  it published them byte-identical to the file, adding only its own target script (`charm-spec.md`, section 8).
+- The ten examples added on 2026-12-17 (Isle Hop, Comet, Oasis, Fairway, Lantern Moth, Luna, Arcs, Exhale,
+  Sprout and Tempo) have not been attached to Muse nor opened on a Charm. They pass the checker and the
+  scripted tests above in Chromium only. Whether their saved settings and best scores survive closing the
+  Space is as open as for any Space (see below).
 - Written for any agent since 2026-12-13, but so far it has only run in Claude Code. Running it in Codex,
   installing it in Muse and the manual list in section 9 of `charm-spec.md` (for agents without the
   checker) are untested.

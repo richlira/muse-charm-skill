@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Fairway</title>
+<style>
+/* Fairway: one-touch mini golf for the Muse Charm, 480 x 480 CSS px. Built from templates/game.html.
+   Six hand-made holes seen from above. Tap once to stop the turning aim, tap again to stop the power,
+   and the ball rolls. Art, holes and sounds are original. Pixel art on a 160 x 160 canvas scaled 3x with
+   no smoothing; the HUD uses a 5 x 7 pixel font drawn at 3x (21 px) and 6x (42 px). */
+:root{color-scheme:dark only}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:#000;transform:translate(-50%,-50%)}
+#canvas{position:absolute;left:0;top:0;width:480px;height:480px;image-rendering:pixelated;image-rendering:crisp-edges}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="canvas" width="160" height="160" role="img" aria-label="Fairway, mini golf. Tap to stop the aim, tap again to stop the power."></canvas>
+</div>
+
+<script>
+// ---------- Config (charm-spec.md, sections 2 and 6). Canvas pixels: 1 = 3 CSS px ----------
+const W = 480, P = 160;
+const TILE = 4, OX = 16, OY = 26, COLS = 32, ROWS = 30;   // the course: x 48-432 and y 78-438 CSS, all inside the rounded screen
+const R = 2, CUP = 2.6;                                  // ball and cup radius, in canvas pixels
+const AIM_SPEED = 1.6, POWER_PERIOD = 1.4;               // radians per second; seconds for 0 -> 1 -> 0
+const speedFor = p => 30 + 150 * p;                      // canvas pixels per second
+const DEBUG = false;                                     // true = safe box (green), wide band (blue) and camera (red)
+
+// ---------- Screen ----------
+const stage = document.getElementById('stage'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+function fit(){ const s = Math.min(innerWidth, innerHeight) / W; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- Storage, vibration and sound ----------
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+let muted = false;
+function vibrate(p){ if (!navigator.vibrate || muted) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f, ms = 80, type = 'square', vol = 0.12, delay = 0, fEnd = 0){
+  if (muted) return; const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(f, t); if (fEnd) o.frequency.exponentialRampToValueAtTime(fEnd, t + ms / 1000);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + ms / 1000 + 0.02);
+}
+const sfx = {
+  lock(){ tone(660, 50, 'square', 0.06); },
+  hit(p){ tone(180 + p * 200, 70, 'triangle', 0.22, 0, 90); tone(1200, 30, 'square', 0.04); },
+  bump(){ tone(320, 40, 'triangle', 0.1, 0, 200); },
+  sink(){ tone(520, 90, 'triangle', 0.14, 0, 260); [784, 988, 1175].forEach((f, i) => tone(f, 140, 'square', 0.06, 0.15 + i * 0.08)); },
+  splash(){ tone(600, 160, 'sawtooth', 0.05, 0, 120); tone(220, 380, 'triangle', 0.12, 0.1, 70); },
+  start(){ [392, 523, 659].forEach((f, i) => tone(f, 110, 'square', 0.06, i * 0.08)); }
+};
+
+// ---------- Pixel helpers and font ----------
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
+function rect(x, y, w, h, c){ ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
+// 5 x 7 pixel font: each glyph is 7 rows of 5 bits, written in base 32.
+const FONT = { A:'EHHVHHH', B:'UHHUHHU', C:'EHGGGHE', D:'UHHHHHU', E:'VGGUGGV', F:'VGGUGGG', G:'EHGNHHF', H:'HHHVHHH',
+  I:'E44444E', J:'72222IC', K:'HIKOKIH', L:'GGGGGGV', M:'HRLLHHH', N:'HHPLJHH', O:'EHHHHHE', P:'UHHUGGG', Q:'EHHHLID',
+  R:'UHHUKIH', S:'FGGE11U', T:'V444444', U:'HHHHHHE', V:'HHHHHA4', W:'HHHLLLA', X:'HHA4AHH', Y:'HHA4444', Z:'V1248GV',
+  0:'EHJLPHE', 1:'4C4444E', 2:'EH1248V', 3:'V2421HE', 4:'26AIV22', 5:'VGU11HE', 6:'68GUHHE', 7:'V124888', 8:'EHHEHHE',
+  9:'EHHF12C', '!':'4444404', '.':'00000CC', ':':'0CC0CC0', '-':'000V000', "'":'4480000', '?':'EH12404', ',':'0000C48',
+  ' ':'0000000', '/':'11248GG', '+':'044V440' };
+const B32 = '0123456789ABCDEFGHIJKLMNOPQRSTUV';
+const textW = (s, k) => (s.length * 6 - 1) * k;
+function text(s, x0, y0, k, color, outline = '#10261a'){
+  for (const pass of [0, 1]) {
+    ctx.fillStyle = pass ? color : outline;
+    [...s].forEach((ch, n) => { const g = FONT[ch] || FONT[' '];
+      for (let j = 0; j < 7; j++) { const bits = B32.indexOf(g[j]);
+        for (let i = 0; i < 5; i++) if (bits & (16 >> i)) { const x = x0 + (n * 6 + i) * k, y = y0 + j * k;
+          if (pass) ctx.fillRect(x, y, k, k); else ctx.fillRect(x - 1, y - 1, k + 2, k + 2); } } });
+  }
+}
+const textC = (s, cx, y, k, c, o) => text(s, Math.round(cx - textW(s, k) / 2), y, k, c, o);
+const textR = (s, x1, y, k, c, o) => text(s, x1 - textW(s, k), y, k, c, o);
+
+// ---------- Holes: rectangles in tiles (col, row, width, height); walls grow around the green on their own ----------
+const HOLES = [
+  { name: 'THE GATE', par: 2, tee: [16, 24], cup: [16, 5], floor: [[8, 2, 16, 25]], block: [[8, 13, 6, 2], [18, 13, 6, 2]] },
+  { name: 'DOGLEG', par: 3, tee: [7, 24], cup: [25, 6], floor: [[3, 2, 9, 25], [3, 2, 26, 9]], sand: [[3, 2, 4, 3], [17, 8, 5, 3]] },
+  { name: 'SAND MOAT', par: 2, tee: [16, 24], cup: [16, 9], floor: [[4, 3, 24, 24]], sand: [[11, 5, 10, 2], [11, 5, 2, 9], [19, 5, 2, 9]], block: [[4, 19, 6, 2], [22, 19, 6, 2]] },
+  { name: 'THE BRIDGE', par: 3, tee: [9, 24], cup: [23, 6], floor: [[5, 2, 22, 25]], water: [[5, 12, 9, 4], [18, 12, 9, 4]] },
+  { name: 'BANK SHOT', par: 3, tee: [8, 23], cup: [8, 7], floor: [[4, 3, 24, 24]], block: [[4, 14, 18, 2]], sand: [[22, 3, 6, 3]] },
+  { name: 'SWITCHBACK', par: 4, tee: [25, 24], cup: [6, 5], floor: [[3, 2, 26, 25]], block: [[3, 9, 20, 2], [9, 18, 20, 2]], sand: [[12, 12, 6, 3]], water: [[3, 22, 5, 4]] },
+];
+const PAR = HOLES.reduce((a, h) => a + h.par, 0);
+const centerOf = ([c, r]) => ({ x: OX + c * TILE + TILE / 2, y: OY + r * TILE + TILE / 2 });
+function build(h){
+  const g = Array.from({ length: ROWS }, () => new Array(COLS).fill(' '));
+  const fill = (rects, ch) => (rects || []).forEach(([c, r, w, hh]) => { for (let y = r; y < r + hh; y++) for (let x = c; x < c + w; x++) g[y][x] = ch; });
+  fill(h.floor, '.'); fill(h.sand, 's'); fill(h.water, 'w'); fill(h.block, '#');
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    if (g[y][x] !== ' ') continue;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const t = (g[y + j] || [])[x + i]; if (t === '.' || t === 's' || t === 'w') g[y][x] = '#'; }
+  }
+  return { ...h, g, teeP: centerOf(h.tee), cupP: centerOf(h.cup) };
+}
+const COURSE = HOLES.map(build);
+const tileOf = (H, x, y) => { const c = Math.floor((x - OX) / TILE), r = Math.floor((y - OY) / TILE); return (H.g[r] || [])[c] || ' '; };
+const solid = t => t === '#' || t === ' ';
+
+// ---------- Physics, shared by the game and the solvability test ----------
+// Returns 'sunk', 'water', 'bump' or ''.
+function step(H, b, dt){
+  let sp = Math.hypot(b.vx, b.vy), event = '';
+  const dx = H.cupP.x - b.x, dy = H.cupP.y - b.y, dc = Math.hypot(dx, dy);
+  if (dc < CUP && sp < 75) return 'sunk';
+  if (dc < 4.5 && sp < 60 && dc > 0) { b.vx += dx / dc * 120 * dt; b.vy += dy / dc * 120 * dt; sp = Math.hypot(b.vx, b.vy); }   // the lip pulls a slow ball in
+  const sand = tileOf(H, b.x, b.y) === 's';
+  const dec = sand ? 260 + 2.4 * sp : 46 + 0.55 * sp, ns = Math.max(0, sp - dec * dt);
+  if (sp > 0) { b.vx *= ns / sp; b.vy *= ns / sp; }
+  b.x += b.vx * dt; b.y += b.vy * dt;
+  const c0 = Math.floor((b.x - R - OX) / TILE), c1 = Math.floor((b.x + R - OX) / TILE), r0 = Math.floor((b.y - R - OY) / TILE), r1 = Math.floor((b.y + R - OY) / TILE);
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    if (!solid((H.g[r] || [])[c] || ' ')) continue;
+    const x0 = OX + c * TILE, y0 = OY + r * TILE, qx = Math.max(x0, Math.min(b.x, x0 + TILE)), qy = Math.max(y0, Math.min(b.y, y0 + TILE));
+    let ex = b.x - qx, ey = b.y - qy, d = Math.hypot(ex, ey);
+    if (d >= R) continue;
+    if (d === 0) { ex = -b.vx; ey = -b.vy; d = Math.hypot(ex, ey) || 1; }
+    const nx = ex / d, ny = ey / d; b.x += nx * (R - Math.min(d, R)); b.y += ny * (R - Math.min(d, R));
+    const vn = b.vx * nx + b.vy * ny;
+    if (vn < 0) { b.vx -= 1.75 * vn * nx; b.vy -= 1.75 * vn * ny; if (-vn > 20) event = 'bump'; }
+  }
+  if (tileOf(H, b.x, b.y) === 'w') return 'water';
+  if (Math.hypot(b.vx, b.vy) < 3 && dc >= 4.5) { b.vx = 0; b.vy = 0; }
+  return event;
+}
+// Advances one 60 Hz frame in small substeps, so the ball never skips a wall.
+function tick(H, b, dt){
+  const n = Math.max(1, Math.ceil(Math.hypot(b.vx, b.vy) * dt / 0.5)); let ev = '';
+  for (let i = 0; i < n; i++) { const e = step(H, b, dt / n); if (e === 'sunk' || e === 'water') return e; if (e) ev = e; }
+  return ev;
+}
+function simulate(H, x, y, angle, power){
+  const v = speedFor(power), b = { x, y, vx: Math.cos(angle) * v, vy: Math.sin(angle) * v };
+  for (let f = 0; f < 60 * 8; f++) { const e = tick(H, b, 1 / 60); if (e === 'sunk' || e === 'water') return { ...b, end: e }; if (!b.vx && !b.vy) break; }
+  return { ...b, end: 'rest' };
+}
+
+// ---------- Static art, drawn once per hole ----------
+function paintCourse(H){
+  const c = mk(P, P), x = c.getContext('2d'), px = (X, Y, col) => { x.fillStyle = col; x.fillRect(X, Y, 1, 1); };
+  for (let Y = 0; Y < P; Y++) for (let X = 0; X < P; X++) {   // rough: dark grass with dither and a few flowers
+    const h = hash(X, Y);
+    px(X, Y, (X + Y) % 2 === 0 && h % 3 === 0 ? '#22442f' : '#1c3a29');
+    if (h % 211 === 0) px(X, Y, h % 2 ? '#ff8fa3' : '#ffe27a');
+  }
+  for (let i = 0; i < 26; i++) {   // bushes in the rough
+    const bx = hash(i, 91) % P, by = hash(i, 17) % P, rr = 3 + hash(i, 5) % 3;
+    if (tileOf(H, bx, by) !== ' ') continue;
+    for (let j = -rr; j <= rr; j++) for (let k = -rr; k <= rr; k++) if (j * j + k * k <= rr * rr && tileOf(H, bx + k, by + j) === ' ')
+      px(bx + k, by + j, j < -rr / 3 && k < rr / 3 ? '#3f7a47' : '#2b5b36');
+  }
+  for (let r = 0; r < ROWS; r++) for (let col = 0; col < COLS; col++) {
+    const t = H.g[r][col], x0 = OX + col * TILE, y0 = OY + r * TILE;
+    for (let j = 0; j < TILE; j++) for (let i = 0; i < TILE; i++) {
+      const X = x0 + i, Y = y0 + j;
+      if (t === '.') px(X, Y, ((X + Y) >> 3) & 1 ? '#62c653' : '#55b948');
+      if (t === 's') px(X, Y, hash(X, Y) % 7 === 0 ? '#d8b578' : '#f0d49a');
+      if (t === 'w') px(X, Y, '#2b6fd0');
+      if (t === '#') {
+        const up = solid((H.g[r - 1] || [])[col] || ' ') && (H.g[r - 1] || [])[col] === '#', down = (H.g[r + 1] || [])[col] === '#';
+        let colr = '#c27c45';
+        if (j === 0 && !up) colr = '#eab074'; else if (j === TILE - 1 && !down) colr = '#7a4426'; else if (i === 0 && (X + Y) % 8 === 0) colr = '#a8643a';
+        px(X, Y, colr);
+      }
+    }
+  }
+  // soft shadow of walls on the green and sand
+  for (let Y = 1; Y < P; Y++) for (let X = 1; X < P; X++) {
+    const t = tileOf(H, X, Y); if (t !== '.' && t !== 's') continue;
+    if (tileOf(H, X - 1, Y - 1) === '#' || tileOf(H, X, Y - 1) === '#') px(X, Y, t === 's' ? '#cfae73' : '#3f9a3b');
+  }
+  // tee mat
+  x.fillStyle = '#3e8f3a'; x.fillRect(Math.round(H.teeP.x) - 4, Math.round(H.teeP.y) - 3, 9, 7);
+  return c;
+}
+const ART = COURSE.map(paintCourse);
+
+// ---------- Game state ----------
+let state = 'start', previous = 'aim', countdown = 0, hole = 0, shots = 0, card = [], best = load('fairway.best', 0), clock = 0, frozen = false;
+let ball = { x: 0, y: 0, vx: 0, vy: 0 }, rest = { x: 0, y: 0 }, aim = 0, aimT = 0, power = 0, powerT = 0, sinkT = 0, banner = 0, fx = [];
+const G = { get state(){ return state; } };   // read by the test harness
+const H = () => COURSE[hole];
+function startHole(i){
+  hole = i; shots = 0; const h = H();
+  ball = { x: h.teeP.x, y: h.teeP.y, vx: 0, vy: 0 }; rest = { x: ball.x, y: ball.y };
+  state = 'intro'; banner = 1.3; fx = [];
+}
+function toAim(){ state = 'aim'; aim = Math.atan2(H().cupP.y - ball.y, H().cupP.x - ball.x); aimT = 0; }
+function shoot(){
+  shots++; const v = speedFor(power); ball.vx = Math.cos(aim) * v; ball.vy = Math.sin(aim) * v; rest = { x: ball.x, y: ball.y };
+  state = 'roll'; sfx.hit(power); vibrate(12);
+}
+function sunk(){
+  state = 'sunk'; sinkT = 0; card[hole] = shots; sfx.sink(); vibrate([15, 30, 15]);
+  for (let i = 0; i < 24; i++) { const a = Math.random() * 6.28, v = 20 + Math.random() * 50; fx.push({ x: H().cupP.x, y: H().cupP.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20, life: 0.9, c: ['#ffe27a', '#ff8fa3', '#ffffff', '#7cc4ff'][i % 4] }); }
+}
+function finishRound(){ state = 'over'; const total = card.reduce((a, b) => a + b, 0); if (!best || total < best) { best = total; save('fairway.best', best); } }
+// Tap on pointerdown (never click), anywhere on the screen.
+stage.addEventListener('pointerdown', e => {
+  e.preventDefault(); audio();
+  if (state === 'start') { card = []; sfx.start(); return startHole(0); }
+  if (state === 'intro') return toAim();
+  if (state === 'aim') { state = 'power'; powerT = 0; power = 0; sfx.lock(); return; }
+  if (state === 'power') return shoot();
+  if (state === 'sunk' && sinkT > 0.6) return hole + 1 < COURSE.length ? startHole(hole + 1) : finishRound();
+  if (state === 'over') { state = 'start'; return; }
+});
+// Pause while the Space is not visible; on return, count 3, 2, 1.
+function hide(){ if (['aim', 'power', 'roll', 'intro'].includes(state)) { previous = state; state = 'paused'; countdown = 3; } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
+addEventListener('pagehide', hide);
+
+// ---------- Loop: logic at a fixed 60 Hz, drawing with requestAnimationFrame ----------
+const DT = 1 / 60; let acc = 0, last = performance.now();
+function update(dt){
+  if (frozen) return;
+  clock += dt;
+  fx = fx.filter(p => (p.life -= dt) > 0); for (const p of fx) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 60 * dt; }
+  if (state === 'paused') { if (!document.hidden) { countdown -= dt; if (countdown <= 0) state = previous; } return; }
+  if (state === 'intro') { banner -= dt; if (banner <= 0) toAim(); }
+  if (state === 'aim') { aimT += dt; aim += AIM_SPEED * dt; }
+  if (state === 'power') { powerT += dt; power = 0.5 - 0.5 * Math.cos(powerT * 2 * Math.PI / POWER_PERIOD); }
+  if (state === 'roll') {
+    const e = tick(H(), ball, dt);
+    if (e === 'bump') sfx.bump();
+    if (e === 'sunk') return sunk();
+    if (e === 'water') { shots++; sfx.splash(); vibrate(30);
+      for (let i = 0; i < 12; i++) { const a = -Math.random() * 3.14; fx.push({ x: ball.x, y: ball.y, vx: Math.cos(a) * 30, vy: Math.sin(a) * 40, life: 0.5, c: '#bfe3ff' }); }
+      ball = { x: rest.x, y: rest.y, vx: 0, vy: 0 }; toAim(); return; }
+    if (!ball.vx && !ball.vy) toAim();
+  }
+  if (state === 'sunk') sinkT += dt;
+}
+
+const BALL = ['.ww.', 'wwww', 'wwwg', '.gg.'];
+function drawBall(x, y, scale = 1){
+  const X = Math.round(x) - 2, Y = Math.round(y) - 2;
+  if (scale < 1) { rect(Math.round(x) - 1, Math.round(y) - 1, 2, 2, '#ffffff'); return; }
+  BALL.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.') rect(X + i + 1, Y + j + 1, 1, 1, '#2f7a33'); }));
+  BALL.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.') rect(X + i, Y + j, 1, 1, ch === 'w' ? '#ffffff' : '#c3cde0'); }));
+}
+function drawCup(h){
+  const cx = Math.round(h.cupP.x), cy = Math.round(h.cupP.y);
+  for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const d = i * i + j * j; if (d <= 7) rect(cx + i, cy + j, 1, 1, j < 0 && d >= 4 ? '#2e5d33' : '#0b1a10'); }
+  rect(cx, cy - 13, 1, 13, '#f4f1e8');                                   // pole
+  const wave = Math.floor(clock * 4) % 2;
+  ['xxxxx.', 'xxxxxx', 'xxxx..', 'xx....'].forEach((row, j) => [...row].forEach((ch, i) => { if (ch === 'x') rect(cx + 1 + i, cy - 13 + j + (wave && i > 2 ? 1 : 0), 1, 1, j === 3 ? '#c23a4a' : '#ff5a5f'); }));
+}
+function panel(y0, h){ ctx.fillStyle = 'rgba(16,38,26,.86)'; ctx.fillRect(10, y0, 140, h); ctx.fillStyle = 'rgba(255,226,122,.5)'; ctx.fillRect(10, y0, 140, 1); ctx.fillRect(10, y0 + h - 1, 140, 1); }
+const verdict = (s, par) => s === 1 ? 'HOLE IN ONE!' : s - par <= -2 ? 'EAGLE!' : s - par === -1 ? 'BIRDIE!' : s === par ? 'PAR' : s - par === 1 ? 'BOGEY' : `+${s - par}`;
+function draw(){
+  const h = H();
+  ctx.drawImage(ART[hole], 0, 0);
+  // water ripples
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (h.g[r][c] === 'w') {
+    const t = Math.floor(clock * 3); const hh = hash(c * 7 + t, r * 13);
+    if (hh % 3 === 0) rect(OX + c * TILE + hh % 4, OY + r * TILE + (hh >> 3) % 4, 2, 1, '#6fb6ff');
+  }
+  drawCup(h);
+  if (state === 'aim' || state === 'power') {
+    const len = state === 'aim' ? 16 : 5 + 22 * power;
+    for (let d = R + 3; d <= len; d += 3) {
+      const k = state === 'power' ? d / 27 : 0, col = state === 'aim' ? '#ffffff' : k < 0.45 ? '#ffe27a' : k < 0.75 ? '#ffb347' : '#ff5a5f';
+      rect(ball.x + Math.cos(aim) * d - 0.5, ball.y + Math.sin(aim) * d - 0.5, 1, 1, col);
+    }
+  }
+  if (state === 'sunk') { if (sinkT < 0.25) drawBall(h.cupP.x, h.cupP.y, 0.5); }
+  else if (state !== 'start' && state !== 'over') drawBall(ball.x, ball.y);
+  for (const p of fx) rect(p.x, p.y, 1, 1, p.c);
+  // HUD
+  if (state !== 'start' && state !== 'over') {
+    text(`HOLE ${hole + 1}`, 18, 22, 1, '#ffffff');        // y 66 CSS: below the camera, above the first wall row
+    textR(`SHOTS ${shots}`, 142, 22, 1, '#ffe27a');
+  }
+  if (state === 'intro') { panel(62, 38); textC(`HOLE ${hole + 1}`, 80, 68, 2, '#ffffff'); textC(`PAR ${h.par}`, 80, 86, 1, '#ffe27a'); }
+  if (state === 'sunk') {
+    panel(56, 50); const v = verdict(shots, h.par);
+    if (v.length > 8) textC(v, 80, 66, 1, '#ffe27a'); else textC(v, 80, 62, 2, '#ffe27a');   // long words do not fit at 6x
+    textC(`${shots} ${shots === 1 ? 'SHOT' : 'SHOTS'}, PAR ${h.par}`, 80, 81, 1, '#ffffff');
+    if (sinkT > 0.6 && Math.floor(clock * 2.5) % 2 === 0) textC(hole + 1 < COURSE.length ? `TAP FOR HOLE ${hole + 2}` : 'TAP FOR YOUR CARD', 80, 93, 1, '#bfe9c4');
+  }
+  if (state === 'paused') { panel(64, 34); textC(String(Math.ceil(countdown)), 80, 70, 3, '#ffffff'); }
+  if (state === 'start' || state === 'over') {
+    ctx.fillStyle = 'rgba(8,20,14,.55)'; ctx.fillRect(0, 0, P, P);
+    if (state === 'start') {
+      textC('FAIRWAY', 80, 40, 3, '#ffe27a'); textC('MINI GOLF, 6 HOLES', 80, 70, 1, '#ffffff');
+      if (Math.floor(clock * 2.5) % 2 === 0) textC('TAP TO TEE OFF', 80, 104, 1, '#bfe9c4');
+      textC(best ? `BEST ${best}, PAR ${PAR}` : 'TAP TO AIM AND HIT', 80, 120, 1, '#ffffff');
+    } else {
+      const total = card.reduce((a, b) => a + b, 0), d = total - PAR;
+      textC(`ROUND ${total}`, 80, 40, 2, '#ffe27a'); textC(d === 0 ? `EVEN PAR` : d > 0 ? `${d} OVER PAR` : `${-d} UNDER PAR`, 80, 62, 1, '#ffffff');
+      card.forEach((s, i) => { const x = 23 + i * 20; text(String(i + 1), x + 3, 78, 1, '#bfe9c4'); text(String(s), x + 3, 90, 1, s < HOLES[i].par ? '#ffe27a' : '#ffffff'); });
+      textC(`BEST ${best}`, 80, 106, 1, '#ffffff');
+      if (Math.floor(clock * 2.5) % 2 === 0) textC('TAP TO PLAY AGAIN', 80, 120, 1, '#bfe9c4');
+    }
+  }
+  if (DEBUG) {
+    ctx.strokeStyle = '#3f3'; ctx.lineWidth = 0.5; ctx.strokeRect(16, 16, 128, 128);
+    ctx.strokeStyle = '#39f'; ctx.strokeRect(0, 48, 160, 64);
+    ctx.strokeStyle = '#f44'; ctx.strokeRect(58.7, 0, 42.6, 21.3);
+  }
+}
+function frame(t){ acc += Math.min(0.25, (t - last) / 1000); last = t; while (acc >= DT) { update(DT); acc -= DT; } draw(); requestAnimationFrame(frame); }
+startHole(0); state = 'start'; requestAnimationFrame(frame);
+
+// For the checker, the screenshots and the tests: fixed scenes, no network, no saving.
+window.charm = { pages: 1, go(){},
+  state(s){
+    frozen = false; muted = true; fx = [];
+    if (s === 'start') { startHole(0); state = 'start'; best = 0; }
+    if (s === 'playing' || s === 'hero') { startHole(5); ball = { x: 104, y: 92, vx: 0, vy: 0 }; shots = 2; state = 'power'; aim = -2.62; power = 0.72; }
+    if (s === 'aim') { startHole(3); shots = 0; toAim(); aim = -0.95; }
+    if (s === 'paused') { startHole(1); toAim(); previous = 'aim'; state = 'paused'; countdown = 2.4; }
+    if (s === 'sunk') { card = [2, 3, 2, 2]; startHole(4); shots = 2; sunk(); sinkT = 1; fx = []; }
+    if (s === 'over') { card = [2, 3, 1, 3, 3, 4]; best = 16; state = 'over'; }
+    clock = 0.1; draw(); muted = false; frozen = true;
+  },
+  // Proof that every hole can be played: a search over aim and power, with the game's own physics.
+  test(i, angles = 180, powers = 24){
+    const h = COURSE[i], seen = new Set(); let frontier = [{ x: h.teeP.x, y: h.teeP.y }];
+    const dist = p => Math.hypot(p.x - h.cupP.x, p.y - h.cupP.y);
+    for (let depth = 1; depth <= h.par + 1; depth++) {
+      const next = [];
+      for (const s of frontier) {
+        let wins = [];
+        for (let a = 0; a < angles; a++) for (let p = 1; p <= powers; p++) {
+          const r = simulate(h, s.x, s.y, a / angles * 2 * Math.PI, p / powers);
+          if (r.end === 'sunk') wins.push([a, p]);
+          else if (r.end === 'rest') { const key = `${Math.round(r.x / 6)},${Math.round(r.y / 6)}`; if (!seen.has(key)) { seen.add(key); next.push({ x: r.x, y: r.y }); } }
+        }
+        if (wins.length) return { hole: i + 1, name: h.name, par: h.par, strokes: depth, winningShots: wins.length, of: angles * powers };
+      }
+      // keep the 10 resting spots with the shortest walk to the cup (a breadth-first walk over the green)
+      const walk = flood(h); next.sort((a, b) => walkAt(walk, a) - walkAt(walk, b)); frontier = next.slice(0, 10);
+    }
+    return { hole: i + 1, name: h.name, par: h.par, strokes: null };
+  }
+};
+function flood(h){
+  const d = Array.from({ length: ROWS }, () => new Array(COLS).fill(1e9)), q = [h.cup]; d[h.cup[1]][h.cup[0]] = 0;
+  while (q.length) { const [c, r] = q.shift(); for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const t = (h.g[r + j] || [])[c + i];
+    if ((t === '.' || t === 's') && d[r + j][c + i] > d[r][c] + 1) { d[r + j][c + i] = d[r][c] + 1; q.push([c + i, r + j]); } } }
+  return d;
+}
+const walkAt = (d, p) => (d[Math.floor((p.y - OY) / TILE)] || [])[Math.floor((p.x - OX) / TILE)] ?? 1e9;
+</script>
+</body>
+</html>

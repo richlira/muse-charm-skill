@@ -1,11 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="muse-charm">
-  <rect x="20" y="20" width="200" height="200" rx="60" fill="none" stroke="#FF3B30" stroke-width="14"/>
-  <path d="M90 20 C104 20 104 50 120 50 C136 50 136 20 150 20 Z" fill="#FF3B30"/>
-  <rect x="160" y="52" width="16" height="8" rx="4" fill="#FF3B30"/>
-  <circle cx="186" cy="56" r="4" fill="#FF3B30"/>
-  <g fill="none" stroke="#FF3B30" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
-    <polyline points="96,104 72,128 96,152"/>
-    <polyline points="144,104 168,128 144,152"/>
-    <line x1="130" y1="98" x2="110" y2="158"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="muse-charm: a small sun with two eyes rising from the sea inside the Charm screen, under its camera notch">
+  <defs><clipPath id="muse-charm-screen"><path d="M82 20C101 20 103 46 120 46C137 46 139 20 158 20A62 62 0 0 1 220 82V158A62 62 0 0 1 158 220H82A62 62 0 0 1 20 158V82A62 62 0 0 1 82 20Z"/></clipPath></defs>
+  <g clip-path="url(#muse-charm-screen)">
+    <path d="M20 20H220V164H20Z" fill="#7d35a6"/>
+    <path d="M20 56H220V164H20Z" fill="#ad3b90"/>
+    <path d="M20 92H220V164H20Z" fill="#dd537d"/>
+    <path d="M20 128H220V164H20Z" fill="#fb7f63"/>
+    <path d="M30 164A90 90 0 0 1 210 164Z" fill="#ff9e6b"/>
+    <path d="M49 164A71 71 0 0 1 191 164Z" fill="#ffdc78"/>
+    <rect x="88.5" y="117" width="16" height="30" rx="8" fill="#35155f"/>
+    <rect x="135.5" y="117" width="16" height="30" rx="8" fill="#35155f"/>
+    <path d="M20 164H220V220H20Z" fill="#50279b"/>
+    <rect x="74" y="177" width="92" height="9" rx="4.5" fill="#ffb347"/>
+    <rect x="95" y="195" width="50" height="9" rx="4.5" fill="#fb7f63"/>
   </g>
 </svg>

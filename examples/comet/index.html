@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Comet</title>
+<style>
+/* Comet: a one-tap arcade game for the Muse Charm, 480 x 480 CSS px. Built from templates/game.html.
+   A comet circles an eclipsed star on two orbits. Tap anywhere to switch orbit: dodge the rocks,
+   catch the stardust. Neon on pure black, which costs nothing on OLED. */
+:root{color-scheme:dark only;--ink:#f5f4ee;--muted:#cfc8ff;--accent:#ff7ad9;--font:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:#000;transform:translate(-50%,-50%)}
+#canvas{position:absolute;left:0;top:0;width:480px;height:480px}
+#hud{position:absolute;inset:0;pointer-events:none;font-family:var(--font);color:var(--ink);text-align:center}
+#score{position:absolute;left:140px;width:200px;top:216px;font:700 60px/68px var(--font);font-variant-numeric:tabular-nums;letter-spacing:-1px;transition:top .25s}
+#message{position:absolute;left:140px;width:200px;top:252px;font:600 22px/28px var(--font);color:var(--muted)}
+#best{position:absolute;left:140px;width:200px;top:282px;font:500 22px/28px var(--font);color:var(--muted);opacity:.8;font-variant-numeric:tabular-nums}
+#hud.menu #score{top:180px}
+.blink{animation:blink 1.4s ease-in-out infinite}
+@keyframes blink{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.blink{animation:none}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="canvas"></canvas>
+  <div id="hud">
+    <div id="score">COMET</div>
+    <div id="message" class="blink">Tap to start</div>
+    <div id="best"></div>
+  </div>
+</div>
+
+<script>
+// ---------- Screen config (charm-spec.md, section 2) ----------
+const W = 480, SAFE = { x0: 48, y0: 48, x1: 432, y1: 432 }, CAMERA = { x0: 176, y0: 0, x1: 304, y1: 64 }, BAND = { y0: 144, y1: 336 };
+const DEBUG = false; // true = draws the safe box (green), band (blue) and camera (red)
+const C = { x: 240, y: 250 };            // orbit center, a little low so the top orbit clears the camera
+const ORBITS = [104, 160];               // inner and outer radius: the outer one spans x 80-400, y 90-410
+const DISC = { play: 62, menu: 100 };    // eclipse radius: it grows to hold the menu text
+const SWITCH = 0.14;                     // seconds to change orbit
+
+// ---------- Screen ----------
+const stage = document.getElementById('stage'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / W; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+function resize(){
+  const k = Math.max(1, devicePixelRatio || 1);
+  canvas.width = Math.round(W * k); canvas.height = Math.round(W * k);
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+}
+addEventListener('resize', fit); fit(); resize();
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- Storage, vibration and sound ----------
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+let muted = false;
+function vibrate(p){ if (!navigator.vibrate || muted) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f, ms = 80, type = 'square', vol = 0.18, delay = 0, fEnd = 0){
+  if (muted) return; const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(f, t); if (fEnd) o.frequency.exponentialRampToValueAtTime(fEnd, t + ms / 1000);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + ms / 1000 + 0.02);
+}
+const sfx = {
+  out(){ tone(440, 90, 'sine', 0.16, 0, 760); }, in(){ tone(760, 90, 'sine', 0.16, 0, 440); },
+  dust(n){ tone(880 + (n % 8) * 90, 70, 'triangle', 0.14); },
+  pass(){ tone(1320, 40, 'sine', 0.05); },
+  crash(){ tone(300, 380, 'sawtooth', 0.12, 0, 50); tone(90, 500, 'triangle', 0.2, 0.02, 40); },
+  start(){ [523, 659, 784, 1046].forEach((f, i) => tone(f, 120, 'triangle', 0.12, i * 0.07)); }
+};
+
+// ---------- Seeded random ----------
+function rng(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const TAU = Math.PI * 2;
+
+// Starfield (fixed, drawn once) and a small rock shape library
+const stars = (() => { const r = rng(5), out = []; for (let i = 0; i < 110; i++) out.push({ x: r() * W, y: r() * W, s: r() < 0.12 ? 1.6 : 0.9, tw: r() * TAU }); return out; })();
+function rockShape(r){ const n = 9, pts = []; for (let i = 0; i < n; i++) { const a = i / n * TAU, d = 0.72 + r() * 0.34; pts.push([Math.cos(a) * d, Math.sin(a) * d]); } return pts; }
+
+// ---------- Game state ----------
+const hud = { score: document.getElementById('score'), message: document.getElementById('message'), best: document.getElementById('best') };
+let S;                              // the run
+let disc = DISC.menu;
+let state = 'start', previous = 'playing', countdown = 0, overAt = 0, best = load('comet.best', 0), clock = 0, frozen = false, bot = false;
+let fx = [];
+const G = { get state(){ return state; } };   // read by the test harness
+function newRun(seed = (Math.random() * 1e9) | 0){
+  S = { rnd: rng(seed), ang: -Math.PI / 2, w: 1.35, lane: 1, from: 1, sw: 1, points: 0, dust: 0, rocks: [], dusts: [], next: -Math.PI / 2 + 2.2, trail: [] };
+  while (S.next < S.ang + TAU - 1) spawn();
+}
+const radius = () => ORBITS[S.from] + (ORBITS[S.lane] - ORBITS[S.from]) * ease(S.sw);
+const ease = t => t < 1 ? 1 - Math.pow(1 - t, 3) : 1;
+function headPos(){ const r = radius(); return { x: C.x + Math.cos(S.ang) * r, y: C.y + Math.sin(S.ang) * r }; }
+// Places the next obstacle ahead. Rocks on different orbits keep a gap you can always switch through.
+function spawn(){
+  const r = S.rnd, gapMin = 0.5 + (S.w + 0.2) * 0.42;   // radians: both clearances plus about 0.4 s
+  const lane = r() < 0.5 ? 0 : 1, a = S.next;
+  const last = S.rocks[S.rocks.length - 1];
+  const gap = last && last.lane !== lane ? gapMin : 0.36;
+  const at = Math.max(a, last ? last.a + gap : a);
+  if (at > S.ang + TAU - 1) { S.next = at; return; }   // too far: it would sit behind the comet on screen. Place it later.
+  S.rocks.push({ a: at, lane, size: 11 + r() * 6, spin: r() * TAU, shape: rockShape(r), passed: false });
+  if (r() < 0.6) S.dusts.push({ a: at + gapMin * 0.5, lane: 1 - lane, taken: false });   // stardust rewards the switch
+  if (r() < 0.25) S.dusts.push({ a: at + 0.05, lane: 1 - lane, taken: false });
+  S.next = at + 0.5 + r() * 0.9 * Math.max(0.55, 1.6 - S.points * 0.02);
+}
+function paintHud(){
+  document.getElementById('hud').className = state === 'start' || state === 'over' ? 'menu' : '';
+  if (state === 'start') { hud.score.textContent = 'COMET'; hud.score.style.fontSize = '38px'; hud.message.textContent = 'Tap to start'; hud.message.className = 'blink';
+    hud.best.textContent = best ? `Best ${best}` : 'Dodge the rocks'; return; }
+  hud.score.style.fontSize = '60px';
+  if (state === 'playing') { hud.score.textContent = S.points; hud.message.textContent = ''; hud.best.textContent = ''; }
+  if (state === 'paused') { hud.score.textContent = Math.ceil(countdown); hud.message.textContent = ''; hud.best.textContent = ''; }   // the number alone fits the small disc
+  if (state === 'over') { hud.score.textContent = S.points; hud.message.textContent = 'Tap to retry'; hud.message.className = 'blink'; hud.best.textContent = `Best ${best}`; }
+}
+function begin(seed){ newRun(seed); state = 'playing'; sfx.start(); paintHud(); }
+function lose(){
+  state = 'over'; overAt = performance.now();
+  if (S.points > best) { best = S.points; save('comet.best', best); }
+  const p = headPos();
+  for (let i = 0; i < 36; i++) { const a = Math.random() * TAU, v = 40 + Math.random() * 180; fx.push({ x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.6 + Math.random() * 0.6, max: 1.2, c: i % 3 ? '#ffb36b' : '#ffffff' }); }
+  vibrate([30, 40, 30]); sfx.crash(); paintHud();
+}
+function switchOrbit(){ S.from = S.lane; S.lane = 1 - S.lane; S.sw = 0; vibrate(6); S.lane ? sfx.out() : sfx.in(); }
+
+// Tap anywhere, on pointerdown (never click).
+stage.addEventListener('pointerdown', e => {
+  e.preventDefault(); audio();
+  if (state === 'start') return begin();
+  if (state === 'over') { if (performance.now() - overAt > 500) begin(); return; }
+  if (state === 'playing') switchOrbit();
+});
+// Pause when the Space stops being visible; on return, count 3, 2, 1.
+function hide(){ if (state === 'playing') { previous = state; state = 'paused'; countdown = 3; paintHud(); } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
+addEventListener('pagehide', hide);
+
+// ---------- Bot (tests and screenshots only): be on the free orbit of the next rock ----------
+const reach = (r, lane) => (r.size * 0.8 + 10) / ORBITS[lane];   // angle at which a rock touches the comet
+function botThink(){
+  if (S.sw < 1) return;
+  const threat = S.rocks.filter(r => r.lane === S.lane && r.a + reach(r, r.lane) > S.ang).sort((a, b) => a.a - b.a)[0];
+  if (!threat || threat.a - S.ang > S.w * 0.6) return;
+  const to = 1 - S.lane, free = S.rocks.every(r => r.lane !== to || r.a < S.ang - reach(r, to) || r.a > S.ang + S.w * SWITCH + reach(r, to));
+  if (free) switchOrbit();
+}
+
+// ---------- Loop: logic at a fixed 60 Hz, drawing with requestAnimationFrame ----------
+const DT = 1 / 60; let acc = 0, last = performance.now();
+function update(dt){
+  clock += dt;
+  disc += ((state === 'start' || state === 'over' ? DISC.menu : DISC.play) - disc) * Math.min(1, dt * 8);
+  fx = fx.filter(p => (p.life -= dt) > 0); for (const p of fx) { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.97; p.vy *= 0.97; }
+  if (frozen) return;
+  if (state === 'paused') { if (!document.hidden) { countdown -= dt; if (countdown <= 0) state = previous; paintHud(); } return; }
+  if (state !== 'playing') { if (state === 'start') S.ang += dt * 0.7; return; }
+  if (bot) botThink();
+  S.ang += S.w * dt; S.sw = Math.min(1, S.sw + dt / SWITCH);
+  const p = headPos();
+  S.trail.push([p.x, p.y]); if (S.trail.length > 26) S.trail.shift();
+  for (const r of S.rocks) {
+    const rr = ORBITS[r.lane], rx = C.x + Math.cos(r.a) * rr, ry = C.y + Math.sin(r.a) * rr;
+    if (Math.abs(r.a - S.ang) < 1 && Math.hypot(p.x - rx, p.y - ry) < r.size * 0.8 + 8) return lose();
+    if (!r.passed && S.ang > r.a + 0.12) { r.passed = true; S.points++; S.w = Math.min(3.3, 1.35 + S.points * 0.035); paintHud(); sfx.pass(); }
+  }
+  for (const d of S.dusts) {
+    if (d.taken) continue;
+    const rr = ORBITS[d.lane], dx = C.x + Math.cos(d.a) * rr, dy = C.y + Math.sin(d.a) * rr;
+    if (Math.abs(d.a - S.ang) < 1 && Math.hypot(p.x - dx, p.y - dy) < 18) { d.taken = true; S.points++; S.dust++; paintHud(); sfx.dust(S.dust); vibrate(10);
+      for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; fx.push({ x: dx, y: dy, vx: Math.cos(a) * 90, vy: Math.sin(a) * 90, life: 0.35, max: 0.35, c: '#ffe066' }); } }
+  }
+  S.rocks = S.rocks.filter(r => r.a > S.ang - 0.7); S.dusts = S.dusts.filter(d => d.a > S.ang - 0.7);
+  while (S.next < S.ang + TAU - 1) spawn();   // what is kept behind and ahead never shares a spot
+}
+
+function sparkle(x, y, r, c){
+  ctx.fillStyle = c; ctx.beginPath();
+  ctx.moveTo(x, y - r); ctx.quadraticCurveTo(x + r * 0.16, y - r * 0.16, x + r, y); ctx.quadraticCurveTo(x + r * 0.16, y + r * 0.16, x, y + r);
+  ctx.quadraticCurveTo(x - r * 0.16, y + r * 0.16, x - r, y); ctx.quadraticCurveTo(x - r * 0.16, y - r * 0.16, x, y - r); ctx.fill();
+}
+function draw(){
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, W);
+  for (const s of stars) { ctx.globalAlpha = 0.35 + 0.35 * Math.sin(clock * 1.5 + s.tw); ctx.fillStyle = '#c9c2ff'; ctx.fillRect(s.x, s.y, s.s, s.s); }
+  ctx.globalAlpha = 1;
+  // Orbits
+  ctx.setLineDash([2, 9]); ctx.lineWidth = 2;
+  ORBITS.forEach((r, i) => { ctx.strokeStyle = state === 'playing' && S.lane === i ? 'rgba(160,140,255,.55)' : 'rgba(160,140,255,.22)'; ctx.beginPath(); ctx.arc(C.x, C.y, r, 0, TAU); ctx.stroke(); });
+  ctx.setLineDash([]);
+  // Stardust
+  for (const d of S.dusts) { if (d.taken) continue; const rr = ORBITS[d.lane], x = C.x + Math.cos(d.a) * rr, y = C.y + Math.sin(d.a) * rr;
+    const gg = ctx.createRadialGradient(x, y, 0, x, y, 16); gg.addColorStop(0, 'rgba(255,224,102,.5)'); gg.addColorStop(1, 'rgba(255,224,102,0)'); ctx.fillStyle = gg; ctx.fillRect(x - 16, y - 16, 32, 32);
+    sparkle(x, y, 9 + Math.sin(clock * 6 + d.a * 9) * 1.5, '#ffe066'); }
+  // Rocks with a hot rim on the side that faces the star
+  for (const r of S.rocks) {
+    const rr = ORBITS[r.lane], x = C.x + Math.cos(r.a) * rr, y = C.y + Math.sin(r.a) * rr, rot = r.spin + clock * 0.8;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+    ctx.beginPath(); r.shape.forEach(([u, v], i) => i ? ctx.lineTo(u * r.size, v * r.size) : ctx.moveTo(u * r.size, v * r.size)); ctx.closePath();
+    ctx.fillStyle = '#2a2140'; ctx.fill();
+    ctx.restore();
+    ctx.save(); ctx.translate(x, y);
+    const toward = Math.atan2(C.y - y, C.x - x), rim = ctx.createLinearGradient(Math.cos(toward) * r.size, Math.sin(toward) * r.size, -Math.cos(toward) * r.size, -Math.sin(toward) * r.size);
+    rim.addColorStop(0, 'rgba(255,138,92,.95)'); rim.addColorStop(0.45, 'rgba(255,138,92,0)');
+    ctx.rotate(rot); ctx.beginPath(); r.shape.forEach(([u, v], i) => i ? ctx.lineTo(u * r.size, v * r.size) : ctx.moveTo(u * r.size, v * r.size)); ctx.closePath();
+    ctx.rotate(-rot); ctx.strokeStyle = rim; ctx.lineWidth = 2.5; ctx.stroke(); ctx.restore();
+  }
+  // The eclipse: a black disc with a corona, drawn over the orbits so the menu text sits on black
+  const g = ctx.createRadialGradient(C.x, C.y, disc - 4, C.x, C.y, disc + 38);
+  g.addColorStop(0, 'rgba(255,122,217,.95)'); g.addColorStop(0.16, 'rgba(255,92,160,.5)'); g.addColorStop(0.5, 'rgba(124,92,255,.18)'); g.addColorStop(1, 'rgba(124,92,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(C.x, C.y, disc + 38, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(C.x, C.y, disc, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,214,245,.85)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(C.x, C.y, disc + 0.5, 0, TAU); ctx.stroke();
+  // The comet: an additive trail and a white head
+  if (state !== 'over') {
+    ctx.globalCompositeOperation = 'lighter';
+    const t = S.trail;
+    if (t.length > 2) {   // one tapered ribbon, so the segments never overlap into beads
+      const L = [], R = [];
+      for (let i = 0; i < t.length; i++) {
+        const a = t[Math.max(0, i - 1)], b = t[Math.min(t.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1;
+        const half = 0.5 + 7.5 * Math.pow(i / (t.length - 1), 1.4);
+        L.push([t[i][0] - dy / n * half, t[i][1] + dx / n * half]); R.push([t[i][0] + dy / n * half, t[i][1] - dx / n * half]);
+      }
+      const tail = t[0], head = t[t.length - 1], grad = ctx.createLinearGradient(tail[0], tail[1], head[0], head[1]);
+      grad.addColorStop(0, 'rgba(124,92,255,0)'); grad.addColorStop(0.55, 'rgba(124,92,255,.55)'); grad.addColorStop(1, 'rgba(94,231,255,.95)');
+      ctx.beginPath(); L.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); for (let i = R.length - 1; i >= 0; i--) ctx.lineTo(R[i][0], R[i][1]); ctx.closePath();
+      ctx.shadowColor = 'rgba(94,231,255,.8)'; ctx.shadowBlur = 14; ctx.fillStyle = grad; ctx.fill(); ctx.shadowBlur = 0;
+    }
+    const p = state === 'start' ? { x: C.x + Math.cos(S.ang) * ORBITS[1], y: C.y + Math.sin(S.ang) * ORBITS[1] } : headPos();
+    const hg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 26); hg.addColorStop(0, 'rgba(180,240,255,.9)'); hg.addColorStop(1, 'rgba(94,231,255,0)');
+    ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(p.x, p.y, 26, 0, TAU); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(p.x, p.y, 7.5, 0, TAU); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  for (const q of fx) { ctx.globalAlpha = Math.max(0, q.life / q.max); ctx.fillStyle = q.c; ctx.beginPath(); ctx.arc(q.x, q.y, 2.4, 0, TAU); ctx.fill(); }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  if (DEBUG) {
+    ctx.lineWidth = 1; ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = '#3f3'; ctx.strokeRect(SAFE.x0, SAFE.y0, SAFE.x1 - SAFE.x0, SAFE.y1 - SAFE.y0);
+    ctx.strokeStyle = '#39f'; ctx.strokeRect(0, BAND.y0, W, BAND.y1 - BAND.y0);
+    ctx.strokeStyle = '#f44'; ctx.strokeRect(CAMERA.x0, CAMERA.y0, CAMERA.x1 - CAMERA.x0, CAMERA.y1 - CAMERA.y0);
+    ctx.setLineDash([]);
+  }
+}
+function frame(t){
+  acc += Math.min(0.25, (t - last) / 1000); last = t;
+  while (acc >= DT) { update(DT); acc -= DT; }
+  draw(); requestAnimationFrame(frame);
+}
+newRun(3); paintHud(); requestAnimationFrame(frame);
+
+// For the checker, the screenshots and the tests: fixed scenes from a fixed seed, no network, no saving.
+window.charm = { pages: 1, go(){},
+  state(s){
+    frozen = false; muted = true; fx = [];
+    if (s === 'start') { newRun(3); state = 'start'; best = 0; paintHud(); }   // fixed data: the first visit
+    if (s === 'playing' || s === 'hero' || s === 'paused') {
+      begin(9); bot = true;
+      for (let i = 0; i < 4000 && state === 'playing'; i++) { update(DT);
+        if (S.points >= 24 && S.sw < 0.6 && S.dusts.some(d => !d.taken && d.a - S.ang < 1.6 && d.a > S.ang)) break; }
+      bot = false; if (s === 'paused') { state = 'paused'; countdown = 2.4; paintHud(); }
+    }
+    if (s === 'over') { begin(9); bot = true; for (let i = 0; i < 1500; i++) update(DT); bot = false; S.rocks.push({ a: S.ang + 0.01, lane: S.lane, size: 14, spin: 0, shape: rockShape(rng(1)), passed: false }); update(DT); best = Math.max(best, 41); paintHud(); }
+    for (let i = 0; i < 12; i++) update(DT); frozen = true; muted = false; draw();
+  },
+  // Plays a run with the bot, without drawing. Returns the score and whether it crashed.
+  test(seed, points = 120){
+    frozen = false; muted = true; begin(seed); bot = true;
+    let f = 0; while (state === 'playing' && S.points < points && f++ < 60 * 300) update(DT);
+    const out = { seed, points: S.points, dust: S.dust, reason: state === 'playing' ? 'ok' : 'crash' };
+    bot = false; muted = false; newRun(3); state = 'start'; paintHud(); return out;
+  }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Luna</title>
+<style>
+/* Luna: the Moon tonight, for the Muse Charm, 480 x 480 CSS px. Three pages by swipe: Moon, Cycle, Next.
+   Everything is calculated on the device (Meeus, Astronomical Algorithms, ch. 49): no network, no location,
+   nothing saved. Built from templates/app.html (theme base, moonlight accent). */
+:root{
+  color-scheme:dark only;
+  --sans:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --serif:Georgia,"Noto Serif",serif;
+}
+body[data-theme="base"]{--bg:#000;--surface:#15161b;--ink:#f5f4ee;--muted:#c9c6bd;--accent:#ffd27a;--on-accent:#000;--font:var(--sans);--display:var(--serif)}
+
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;
+  touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:var(--font);color:var(--ink)}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:var(--bg);
+  transform:translate(-50%,-50%)}
+#title{position:absolute;left:80px;width:90px;top:28px;height:32px;z-index:5;
+  font:600 22px/32px var(--font);text-align:right;white-space:nowrap;color:var(--ink)}
+#dots{position:absolute;left:316px;top:40px;height:8px;display:flex;gap:8px;z-index:5}
+#dots i{width:8px;height:8px;border-radius:4px;background:var(--muted);opacity:.45;transition:width .2s,opacity .2s}
+#dots i.on{width:22px;opacity:1;background:var(--accent)}
+#track{position:absolute;left:0;top:0;height:480px;display:flex;touch-action:none;will-change:transform}
+.page{position:relative;flex:0 0 480px;width:480px;height:480px}
+canvas{position:absolute;pointer-events:none}
+
+/* Moon */
+#moon{left:90px;top:44px;width:300px;height:300px}
+#phase{position:absolute;left:48px;width:384px;top:306px;text-align:center;font:400 34px/40px var(--display)}
+#detail{position:absolute;left:48px;width:384px;top:354px;text-align:center;font:500 22px/28px var(--font);color:var(--muted);font-variant-numeric:tabular-nums}
+.hint{position:absolute;left:48px;width:384px;top:398px;text-align:center;font:500 22px/26px var(--font);color:var(--muted);opacity:.8}
+
+/* Cycle: a ring of the whole lunation, today marked */
+#ring{left:0;top:0;width:480px;height:480px}
+#day{position:absolute;left:140px;width:200px;top:178px;text-align:center;font:400 72px/80px var(--display);font-variant-numeric:tabular-nums}
+#dayof{position:absolute;left:140px;width:200px;top:256px;text-align:center;font:500 22px/28px var(--font);color:var(--muted)}
+#until{position:absolute;left:130px;width:220px;top:288px;text-align:center;font:600 22px/28px var(--font);color:var(--accent)}
+
+/* Next: the four principal phases ahead */
+#next{position:absolute;left:48px;width:384px;top:76px;height:340px}
+.row{position:relative;height:80px;border-bottom:1px solid color-mix(in srgb,var(--muted) 22%,transparent)}
+.row:last-child{border-bottom:0}
+.row canvas{left:6px;top:16px;width:48px;height:48px}
+.row b{position:absolute;left:72px;top:12px;font:600 24px/30px var(--font)}
+.row span{position:absolute;left:72px;top:44px;font:500 22px/26px var(--font);color:var(--muted);white-space:nowrap}
+.row em{font-style:normal;color:var(--accent)}
+@media (prefers-reduced-motion:reduce){#track{transition:none!important}}
+</style>
+</head>
+<body data-theme="base">
+<div id="stage">
+  <div id="track">
+    <section class="page" data-name="Moon">
+      <canvas id="moon" width="600" height="600"></canvas>
+      <div id="phase">--</div>
+      <div id="detail"></div>
+      <div class="hint">Swipe for more</div>
+    </section>
+    <section class="page" data-name="Cycle">
+      <canvas id="ring" width="960" height="960"></canvas>
+      <div id="day">--</div>
+      <div id="dayof">day of 29.5</div>
+      <div id="until"></div>
+    </section>
+    <section class="page" data-name="Next">
+      <div id="next"></div>
+    </section>
+  </div>
+  <div id="title" data-chrome></div>
+  <div id="dots" aria-hidden="true" data-chrome></div>
+</div>
+
+<script>
+const DEBUG = false; // true = draws the safe box, camera and band to check in the preview
+
+// Screen: 480 x 480 scaled to the available space (on the Charm the scale is 1).
+const stage = document.getElementById('stage');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / 480;
+  stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+const scale = () => stage.getBoundingClientRect().width / 480;
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// Small storage, always in try/catch (Luna saves nothing).
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const settings = { vibrate: true, sound: true };
+function vibrate(p){ if (!settings.vibrate || !navigator.vibrate) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+addEventListener('pointerdown', () => audio(), { once: true, capture: true });
+
+// Swipe pager (from the template).
+const track = document.getElementById('track');
+const pages = [...track.children];
+const title = document.getElementById('title');
+const dots = document.getElementById('dots');
+pages.forEach(() => dots.appendChild(document.createElement('i')));
+let current = 0;
+function go(i, animate = true){
+  current = Math.max(0, Math.min(pages.length - 1, i));
+  track.style.transition = animate ? 'transform .24s cubic-bezier(.2,.8,.2,1)' : 'none';
+  track.style.transform = `translateX(${-480 * current}px)`;
+  title.textContent = pages[current].dataset.name;
+  [...dots.children].forEach((p, k) => p.classList.toggle('on', k === current));
+}
+let x0 = null, y0 = 0, t0 = 0, dx = 0, horizontal = null, dragging = false;
+track.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); dx = 0; horizontal = null; dragging = false; });
+track.addEventListener('pointermove', e => {
+  if (x0 === null) return;
+  const s = scale(), mx = (e.clientX - x0) / s, my = (e.clientY - y0) / s;
+  if (horizontal === null && Math.hypot(mx, my) > 10) horizontal = Math.abs(mx) > Math.abs(my);
+  if (!horizontal) return;
+  dragging = true; dx = mx;
+  const edge = (current === 0 && dx > 0) || (current === pages.length - 1 && dx < 0);
+  track.style.transition = 'none';
+  track.style.transform = `translateX(${-480 * current + (edge ? dx / 3 : dx)}px)`;
+});
+function release(){
+  if (x0 === null) return;
+  const v = dx / Math.max(1, performance.now() - t0);
+  if (horizontal && (Math.abs(dx) > 80 || Math.abs(v) > 0.45)) {
+    const prev = current; go(current + (dx < 0 ? 1 : -1)); if (current !== prev) vibrate(8);
+  } else go(current);
+  x0 = null;
+}
+track.addEventListener('pointerup', release);
+track.addEventListener('pointercancel', release);
+stage.addEventListener('click', e => { if (dragging) { e.stopPropagation(); e.preventDefault(); dragging = false; } }, true);
+
+// ---------- Moon phases: Meeus, Astronomical Algorithms, chapter 49 (accurate to a few minutes) ----------
+const RAD = Math.PI / 180, SYN = 29.530588861;
+const jdOf = d => d.getTime() / 86400000 + 2440587.5;
+const dateOf = jd => new Date((jd - 2440587.5) * 86400000);
+function phaseJD(k){ // k integer = new moon; +.25 first quarter; +.5 full; +.75 last quarter
+  const T = k / 1236.85, T2 = T * T, T3 = T2 * T, T4 = T3 * T;
+  let jde = 2451550.09766 + SYN * k + 0.00015437 * T2 - 0.00000015 * T3 + 0.00000000073 * T4;
+  const E = 1 - 0.002516 * T - 0.0000074 * T2;
+  const M = (2.5534 + 29.1053567 * k - 0.0000014 * T2 - 0.00000011 * T3) * RAD;
+  const Mp = (201.5643 + 385.81693528 * k + 0.0107582 * T2 + 0.00001238 * T3 - 0.000000058 * T4) * RAD;
+  const F = (160.7108 + 390.67050284 * k - 0.0016118 * T2 - 0.00000227 * T3 + 0.000000011 * T4) * RAD;
+  const O = (124.7746 - 1.56375588 * k + 0.0020672 * T2 + 0.00000215 * T3) * RAD;
+  const s = Math.sin, c = Math.cos, q = ((k % 1) + 1) % 1;
+  if (q === 0 || q === 0.5) {
+    const n = q === 0;
+    jde += (n ? -0.4072 : -0.40614) * s(Mp) + (n ? 0.17241 : 0.17302) * E * s(M) + (n ? 0.01608 : 0.01614) * s(2 * Mp)
+      + (n ? 0.01039 : 0.01043) * s(2 * F) + (n ? 0.00739 : 0.00734) * E * s(Mp - M) - (n ? 0.00514 : 0.00515) * E * s(Mp + M)
+      + (n ? 0.00208 : 0.00209) * E * E * s(2 * M) - 0.00111 * s(Mp - 2 * F) - 0.00057 * s(Mp + 2 * F) + 0.00056 * E * s(2 * Mp + M)
+      - 0.00042 * s(3 * Mp) + 0.00042 * E * s(M + 2 * F) + 0.00038 * E * s(M - 2 * F) - 0.00024 * E * s(2 * Mp - M) - 0.00017 * s(O);
+  } else {
+    jde += -0.62801 * s(Mp) + 0.17172 * E * s(M) - 0.01183 * E * s(Mp + M) + 0.00862 * s(2 * Mp) + 0.00804 * s(2 * F)
+      + 0.00454 * E * s(Mp - M) + 0.00204 * E * E * s(2 * M) - 0.0018 * s(Mp - 2 * F) - 0.0007 * s(Mp + 2 * F) - 0.0004 * s(3 * Mp)
+      - 0.00034 * E * s(2 * Mp - M) + 0.00032 * E * s(M + 2 * F) + 0.00032 * E * s(M - 2 * F) - 0.00028 * E * E * s(Mp + 2 * M)
+      + 0.00027 * E * s(2 * Mp + M) - 0.00017 * s(O);
+    const Wc = 0.00306 - 0.00038 * E * c(M) + 0.00026 * c(Mp) - 0.00002 * c(Mp - M) + 0.00002 * c(Mp + M) + 0.00002 * c(2 * F);
+    jde += q === 0.25 ? Wc : -Wc;
+  }
+  return jde;
+}
+function moonAt(date){
+  const jd = jdOf(date);
+  let k = Math.floor((jd - 2451550.09766) / SYN);
+  while (phaseJD(k + 1) <= jd) k++;
+  while (phaseJD(k) > jd) k--;
+  const n0 = phaseJD(k), n1 = phaseJD(k + 1), age = jd - n0, p = age / (n1 - n0);
+  const lit = (1 - Math.cos(2 * Math.PI * p)) / 2;
+  const next = [];
+  for (let q = k; next.length < 4; q += 0.25) { const j = phaseJD(q); if (j > jd) next.push({ q: ((q % 1) + 1) % 1, jd: j }); }
+  return { age, p, lit, k, n0, n1, next };
+}
+const NAMES = ['New moon', 'Waxing crescent', 'First quarter', 'Waxing gibbous', 'Full moon', 'Waning gibbous', 'Last quarter', 'Waning crescent'];
+const QNAME = { 0: 'New moon', 0.25: 'First quarter', 0.5: 'Full moon', 0.75: 'Last quarter' };
+function phaseName(p, len){
+  const d = p * len, near = x => Math.abs(d - x * len) < 1;
+  if (d < 1 || d > len - 1) return NAMES[0];
+  if (near(0.25)) return NAMES[2]; if (near(0.5)) return NAMES[4]; if (near(0.75)) return NAMES[6];
+  return p < 0.25 ? NAMES[1] : p < 0.5 ? NAMES[3] : p < 0.75 ? NAMES[5] : NAMES[7];
+}
+
+// ---------- Drawing the Moon: a textured disc, lit by phase (waxing lit on the right, as seen from the north) ----------
+function rnd(a){ return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const textures = new Map();
+function texture(R){
+  if (textures.has(R)) return textures.get(R);
+  const c = document.createElement('canvas'); c.width = c.height = Math.ceil(R * 2); const x = c.getContext('2d');
+  const g = x.createRadialGradient(R * 0.8, R * 0.75, R * 0.1, R, R, R);
+  g.addColorStop(0, '#fbf8ee'); g.addColorStop(0.7, '#e6e0cf'); g.addColorStop(1, '#b9b2a0');
+  x.fillStyle = g; x.beginPath(); x.arc(R, R, R, 0, Math.PI * 2); x.fill();
+  x.save(); x.beginPath(); x.arc(R, R, R, 0, Math.PI * 2); x.clip();
+  const maria = [[-0.36, -0.34, 0.3, 0.24], [-0.04, -0.44, 0.2, 0.16], [0.22, -0.16, 0.22, 0.18], [0.34, 0.14, 0.17, 0.15],
+                 [-0.52, 0.06, 0.3, 0.36], [-0.24, 0.36, 0.2, 0.15], [0.16, 0.44, 0.12, 0.1], [0.02, -0.08, 0.1, 0.08]];
+  x.filter = `blur(${Math.max(0.5, R * 0.06)}px)`;
+  for (const [u, v, a, b] of maria) { x.fillStyle = 'rgba(118,112,98,.42)'; x.beginPath(); x.ellipse(R + u * R, R + v * R, a * R, b * R, u, 0, Math.PI * 2); x.fill(); }
+  x.filter = 'none';
+  const r = rnd(42);
+  for (let i = 0; i < 24; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.9, cr = (0.015 + r() * 0.035) * R, cx = R + Math.cos(a) * d * R, cy = R + Math.sin(a) * d * R;
+    x.fillStyle = 'rgba(96,90,78,.22)'; x.beginPath(); x.arc(cx, cy, cr, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = 'rgba(255,252,240,.28)'; x.lineWidth = Math.max(0.6, cr * 0.25); x.beginPath(); x.arc(cx - cr * 0.15, cy - cr * 0.15, cr, Math.PI * 0.9, Math.PI * 1.6); x.stroke();
+  }
+  x.strokeStyle = 'rgba(255,252,240,.22)'; x.lineWidth = Math.max(0.6, R * 0.012);   // one bright rayed crater
+  for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2 + 0.3; x.beginPath(); x.moveTo(R + 0.08 * R, R + 0.68 * R); x.lineTo(R + 0.08 * R + Math.cos(a) * R * 0.45, R + 0.68 * R + Math.sin(a) * R * 0.45); x.stroke(); }
+  x.fillStyle = '#fffdf4'; x.beginPath(); x.arc(R + 0.08 * R, R + 0.68 * R, R * 0.035, 0, Math.PI * 2); x.fill();
+  const limb = x.createRadialGradient(R, R, R * 0.55, R, R, R); limb.addColorStop(0, 'rgba(0,0,0,0)'); limb.addColorStop(1, 'rgba(40,30,20,.32)');
+  x.fillStyle = limb; x.fillRect(0, 0, R * 2, R * 2);
+  x.restore(); textures.set(R, c); return c;
+}
+function litPath(x, cx, cy, R, p){
+  const side = p < 0.5 ? 1 : -1, rx = R * Math.cos(2 * Math.PI * p);
+  x.beginPath();
+  for (let i = 0; i <= 48; i++) { const th = -Math.PI / 2 + Math.PI * i / 48; x.lineTo(cx + side * R * Math.cos(th), cy + R * Math.sin(th)); }
+  for (let i = 0; i <= 48; i++) { const th = Math.PI / 2 - Math.PI * i / 48; x.lineTo(cx + side * rx * Math.cos(th), cy + R * Math.sin(th)); }
+  x.closePath();
+}
+function drawMoon(x, cx, cy, R, p, glow){
+  const tex = texture(Math.round(R));
+  if (glow) {
+    const lit = (1 - Math.cos(2 * Math.PI * p)) / 2, g = x.createRadialGradient(cx, cy, R * 0.9, cx, cy, R * 1.45);
+    g.addColorStop(0, `rgba(255,236,190,${0.06 + 0.18 * lit})`); g.addColorStop(1, 'rgba(255,236,190,0)');
+    x.fillStyle = g; x.fillRect(cx - R * 1.5, cy - R * 1.5, R * 3, R * 3);
+  }
+  x.save(); x.globalAlpha = 0.07; x.drawImage(tex, cx - R, cy - R, R * 2, R * 2); x.restore();   // earthshine
+  x.save(); litPath(x, cx, cy, R, p); x.clip(); x.drawImage(tex, cx - R, cy - R, R * 2, R * 2); x.restore();
+}
+
+// ---------- Pages ----------
+const $ = id => document.getElementById(id);
+const DPR = () => Math.max(2, Math.ceil(devicePixelRatio || 1));
+const fmtDay = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '');
+const fmtTime = d => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const inDays = jd => { const d = jd - jdOf(now()); return d < 1 ? (d * 24 < 1 ? 'within the hour' : `in ${Math.round(d * 24)} h`) : `in ${Math.round(d)} day${Math.round(d) === 1 ? '' : 's'}`; };
+let fixed = null;                 // a fixed date for the scenes (screenshots and tests)
+const now = () => fixed || new Date();
+function paint(){
+  const m = moonAt(now()), len = m.n1 - m.n0;
+  // Moon
+  const c1 = $('moon'), k = DPR(); c1.width = c1.height = 300 * k; const x1 = c1.getContext('2d'); x1.setTransform(k, 0, 0, k, 0, 0);
+  drawMoon(x1, 150, 150, 104, m.p, true);
+  $('phase').textContent = phaseName(m.p, len);
+  $('detail').textContent = `${Math.round(m.lit * 100)} % lit · day ${Math.floor(m.age) + 1}`;
+  // Cycle
+  const c2 = $('ring'); c2.width = c2.height = 480 * k; const x2 = c2.getContext('2d'); x2.setTransform(k, 0, 0, k, 0, 0);
+  const today = Math.floor(m.age), N = 30;
+  for (let i = 0; i < N; i++) {
+    const a = -Math.PI / 2 + i / N * Math.PI * 2, cx = 240 + Math.cos(a) * 160, cy = 246 + Math.sin(a) * 160, on = i === today;
+    if (on) { x2.strokeStyle = getComputedStyle(document.body).getPropertyValue('--accent'); x2.lineWidth = 3; x2.beginPath(); x2.arc(cx, cy, 19, 0, Math.PI * 2); x2.stroke(); }
+    x2.globalAlpha = on ? 1 : i < today ? 0.5 : 0.85;
+    drawMoon(x2, cx, cy, on ? 13 : 11, Math.min(0.999, (i + 0.5) / (len)), false); x2.globalAlpha = 1;
+  }
+  $('day').textContent = today + 1;
+  const full = m.next.find(n => n.q === 0.5), nw = m.next.find(n => n.q === 0);
+  const target = full && (!nw || full.jd < nw.jd) ? ['Full', full] : ['New moon', nw];
+  $('until').textContent = `${target[0]} ${inDays(target[1].jd)}`;
+  // Next
+  $('next').innerHTML = m.next.map(n => `<div class="row"><canvas width="96" height="96"></canvas><b>${QNAME[n.q]}</b>` +
+    `<span>${fmtDay(dateOf(n.jd))} · <em>${inDays(n.jd)}</em></span></div>`).join('');
+  [...$('next').querySelectorAll('canvas')].forEach((cv, i) => { const x = cv.getContext('2d'); x.setTransform(2, 0, 0, 2, 0, 0);
+    drawMoon(x, 24, 24, 21, [0.0005, 0.25, 0.5, 0.75][[0, 0.25, 0.5, 0.75].indexOf(m.next[i].q)] || 0.0005, false); });
+}
+paint();
+setInterval(() => { if (!fixed && !document.hidden) paint(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !fixed) paint(); });
+
+// Fixed scenes (check.py --states ...; screenshots; Muse's audit): a fixed date, no network, no saving.
+const SCENES = { crescent: '2026-12-14T12:00:00Z', quarter: '2026-12-17T06:00:00Z', gibbous: '2026-12-20T18:00:00Z', full: '2026-12-24T02:00:00Z', waning: '2027-01-03T12:00:00Z' };
+function state(name){ if (!SCENES[name]) return false; fixed = new Date(SCENES[name]); paint(); go(0, false); return true; }
+
+window.charm = { get pages(){ return pages.length; }, go: i => go(i, false), get current(){ return current; }, state,
+  moonAt, phaseJD, dateOf };
+go(0, false);
+
+if (DEBUG) stage.insertAdjacentHTML('beforeend', `<svg width="480" height="480" style="position:absolute;inset:0;z-index:99;pointer-events:none">
+  <rect x="48" y="48" width="384" height="384" fill="none" stroke="#3f3" stroke-dasharray="6 6"/>
+  <rect x="176" y="0" width="128" height="64" fill="rgba(255,60,60,.25)" stroke="#f44"/>
+  <line x1="0" x2="480" y1="144" y2="144" stroke="#39f" stroke-dasharray="4 6"/><line x1="0" x2="480" y1="336" y2="336" stroke="#39f" stroke-dasharray="4 6"/>
+  <path fill="none" stroke="#fff" d="M144 0H336A144 144 0 0 1 480 144V336A144 144 0 0 1 336 480H144A144 144 0 0 1 0 336V144A144 144 0 0 1 144 0Z"/></svg>`);
+</script>
+</body>
+</html>

@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Oasis</title>
+<style>
+/* Oasis: a tap-to-turn puzzle for the Muse Charm, 480 x 480 CSS px. Built from templates/game.html.
+   Turn the sandstone channels until the spring reaches every dry palm. No timer and nothing to dodge,
+   so there is nothing to pause: leaving and coming back keeps the board as it was. */
+:root{color-scheme:dark only;--ink:#fff6e8;--muted:#f2cfa6;--accent:#5fe3d4;--font:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:#000;transform:translate(-50%,-50%)}
+#canvas{position:absolute;left:0;top:0;width:480px;height:480px}
+#hud{position:absolute;inset:0;pointer-events:none;font-family:var(--font);color:var(--ink)}
+#level{position:absolute;left:62px;top:54px;width:120px;font:700 22px/28px var(--font)}
+#taps{position:absolute;left:304px;top:54px;width:114px;text-align:right;font:600 22px/28px var(--font);color:var(--muted);font-variant-numeric:tabular-nums}
+#panel{position:absolute;left:84px;top:176px;width:312px;height:128px;border-radius:28px;background:rgba(28,14,10,.82);
+  box-shadow:0 10px 30px rgba(0,0,0,.45),inset 0 0 0 1.5px rgba(255,214,160,.22);text-align:center;transition:opacity .2s}
+#panel.hide{opacity:0}
+#title{margin-top:18px;font:700 36px/44px var(--font);letter-spacing:.5px}
+#line1{margin-top:6px;font:600 22px/28px var(--font);color:var(--accent)}
+#line2{font:500 22px/28px var(--font);color:var(--muted)}
+.blink{animation:blink 1.4s ease-in-out infinite}
+@keyframes blink{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.blink{animation:none}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="canvas"></canvas>
+  <div id="hud">
+    <div id="level"></div>
+    <div id="taps"></div>
+    <div id="panel"><div id="title">Oasis</div><div id="line1" class="blink">Tap to start</div><div id="line2">Bring water to every palm</div></div>
+  </div>
+</div>
+
+<script>
+// ---------- Screen config (charm-spec.md, section 2) ----------
+const W = 480, SAFE = { x0: 48, y0: 48, x1: 432, y1: 432 }, CAMERA = { x0: 176, y0: 0, x1: 304, y1: 64 }, BAND = { y0: 144, y1: 336 };
+const DEBUG = false; // true = draws the safe box (green), band (blue) and camera (red)
+const BOARD = { x: 80, y: 96, size: 320 };   // the board's corners sit inside the rounded screen (checked against radius 144)
+
+// ---------- Screen ----------
+const stage = document.getElementById('stage'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / W; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+function resize(){ const k = Math.max(1, devicePixelRatio || 1); canvas.width = Math.round(W * k); canvas.height = Math.round(W * k); ctx.setTransform(k, 0, 0, k, 0, 0); }
+addEventListener('resize', fit); fit(); resize();
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- Storage, vibration and sound ----------
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+let muted = false;
+function vibrate(p){ if (!navigator.vibrate || muted) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f, ms = 80, type = 'square', vol = 0.18, delay = 0, fEnd = 0){
+  if (muted) return; const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(f, t); if (fEnd) o.frequency.exponentialRampToValueAtTime(fEnd, t + ms / 1000);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + ms / 1000 + 0.02);
+}
+const sfx = {
+  turn(){ tone(190, 60, 'triangle', 0.2, 0, 140); },
+  flow(n){ tone(520 + n * 40, 90, 'sine', 0.1, 0, 900 + n * 40); },
+  clear(){ [523, 659, 784, 988, 1175].forEach((f, i) => tone(f, 220, 'triangle', 0.12, i * 0.09)); },
+  start(){ tone(392, 120, 'triangle', 0.12); tone(587, 160, 'triangle', 0.12, 0.1); }
+};
+
+// ---------- Seeded random ----------
+function rng(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// ---------- Puzzle: a random spanning tree, then every tile turned at random ----------
+// Directions: 0 = north, 1 = east, 2 = south, 3 = west. A tile is a 4-bit mask of its open sides.
+const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
+const turnMask = (m, k) => { k &= 3; return ((m << k) | (m >> (4 - k))) & 15; };
+const sizeFor = level => level <= 2 ? 4 : 5;
+const seedFor = level => level * 7919 + 13;     // the same puzzle for everyone at each level
+function makeLevel(level, seed = seedFor(level)){
+  const n = sizeFor(level), r = rng(seed), N = n * n, mask = new Array(N).fill(0);
+  const src = Math.floor(n / 2) * n + Math.floor(n / 2);
+  const inTree = new Array(N).fill(false); inTree[src] = true;
+  let frontier = [];
+  const addFrontier = c => { const x = c % n, y = (c / n) | 0;
+    for (let d = 0; d < 4; d++) { const nx = x + DX[d], ny = y + DY[d]; if (nx >= 0 && ny >= 0 && nx < n && ny < n && !inTree[ny * n + nx]) frontier.push([c, d, ny * n + nx]); } };
+  addFrontier(src);
+  const degree = c => [1, 2, 4, 8].filter(b => mask[c] & b).length;
+  while (frontier.length) {   // randomized Prim, at most three openings per tile (no crosses: they never turn)
+    frontier = frontier.filter(([a, , b]) => !inTree[b] && degree(a) < 3);
+    if (!frontier.length) break;
+    const [a, d, b] = frontier.splice((r() * frontier.length) | 0, 1)[0];
+    mask[a] |= 1 << d; mask[b] |= 1 << ((d + 2) & 3); inTree[b] = true; addFrontier(b);
+  }
+  if (inTree.some(x => !x)) return makeLevel(level, seed + 101);   // degree cap left a cell out: try the next seed
+  const rot = mask.map(() => (r() * 4) | 0);   // what the player sees: every tile of the tree turned at random
+  const L = { level, n, src, solution: mask, base: mask.slice(), rot, taps: 0, wetAt: new Array(N).fill(Infinity), anim: rot.map(k => k * 90) };
+  if (solved(L)) { L.rot[(src + 1) % N] = (L.rot[(src + 1) % N] + 1) & 3; L.anim = L.rot.map(k => k * 90); }
+  if (solved(L)) return makeLevel(level, seed + 211);
+  flow(L, 0);
+  return L;
+}
+const open = (L, i) => turnMask(L.base[i], L.rot[i]);
+// Water spreads from the spring through matching openings. Returns the order cells got wet in.
+function reach(L){
+  const n = L.n, seen = new Map([[L.src, 0]]), q = [L.src];
+  while (q.length) { const c = q.shift(), x = c % n, y = (c / n) | 0, m = open(L, c);
+    for (let d = 0; d < 4; d++) { if (!(m & (1 << d))) continue; const nx = x + DX[d], ny = y + DY[d]; if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
+      const nb = ny * n + nx; if (seen.has(nb) || !(open(L, nb) & (1 << ((d + 2) & 3)))) continue; seen.set(nb, seen.get(c) + 1); q.push(nb); } }
+  return seen;
+}
+function solved(L){
+  const n = L.n;
+  for (let c = 0; c < n * n; c++) { const x = c % n, y = (c / n) | 0, m = open(L, c);
+    for (let d = 0; d < 4; d++) { if (!(m & (1 << d))) continue; const nx = x + DX[d], ny = y + DY[d];
+      if (nx < 0 || ny < 0 || nx >= n || ny >= n || !(open(L, ny * n + nx) & (1 << ((d + 2) & 3)))) return false; } }
+  return reach(L).size === n * n;
+}
+// Marks when water arrives at each cell, so it visibly runs along the channels
+function flow(L, now){
+  const seen = reach(L), was = L.wetAt.filter(t => t !== Infinity).length;
+  for (let c = 0; c < L.wetAt.length; c++) {
+    if (!seen.has(c)) L.wetAt[c] = Infinity;
+    else if (L.wetAt[c] === Infinity) L.wetAt[c] = now + seen.get(c) * 0.06;
+  }
+  return seen.size - was;
+}
+const isPalm = (L, c) => c !== L.src && [1, 2, 4, 8].filter(b => L.base[c] & b).length === 1;
+
+// ---------- Game state ----------
+const hud = { level: document.getElementById('level'), taps: document.getElementById('taps'), panel: document.getElementById('panel'),
+  title: document.getElementById('title'), line1: document.getElementById('line1'), line2: document.getElementById('line2') };
+let state = 'start', L = makeLevel(1), best = load('oasis.best', 0), clock = 0, clearAt = 0, frozen = false;
+const G = { get state(){ return state; } };   // read by the test harness
+function paintHud(){
+  hud.level.textContent = state === 'start' ? (best ? `Best ${best}` : '') : `Level ${L.level}`;
+  hud.taps.textContent = state === 'start' ? '' : `${L.taps} taps`;
+  hud.panel.className = state === 'playing' ? 'hide' : '';
+  if (state === 'start') { hud.title.textContent = 'Oasis'; hud.line1.textContent = 'Tap to start'; hud.line2.textContent = 'Bring water to every palm'; }
+  if (state === 'clear') { hud.title.textContent = 'Watered!'; hud.line1.textContent = `Tap for level ${L.level + 1}`; hud.line2.textContent = `${L.taps} taps`; }
+}
+function begin(level){ L = makeLevel(level); state = 'playing'; paintHud(); sfx.start(); }
+function turn(c){
+  L.rot[c] = (L.rot[c] + 1) & 3; L.taps++; sfx.turn(); vibrate(5);
+  const gained = flow(L, clock + 0.12);
+  if (gained > 0) sfx.flow(Math.min(8, gained));
+  if (solved(L)) { state = 'won'; clearAt = clock + 0.9; best = Math.max(best, L.level); save('oasis.best', best); }
+  paintHud();
+}
+// Tap on pointerdown (never click). A tap on a tile turns it a quarter clockwise.
+stage.addEventListener('pointerdown', e => {
+  e.preventDefault(); audio();
+  if (state === 'start') return begin(best + 1);   // carry on after the last level cleared
+  if (state === 'clear') return begin(L.level + 1);
+  if (state !== 'playing') return;
+  const r = stage.getBoundingClientRect(), s = r.width / W, x = (e.clientX - r.left) / s, y = (e.clientY - r.top) / s;
+  const cell = BOARD.size / L.n, cx = Math.floor((x - BOARD.x) / cell), cy = Math.floor((y - BOARD.y) / cell);
+  if (cx < 0 || cy < 0 || cx >= L.n || cy >= L.n) return;
+  turn(cy * L.n + cx);
+});
+
+// ---------- Drawing ----------
+const stars = (() => { const r = rng(4), out = []; for (let i = 0; i < 60; i++) out.push([r() * W, r() * 120, r() < 0.15 ? 1.6 : 1]); return out; })();
+function backdrop(){
+  const g = ctx.createLinearGradient(0, 0, 0, W);
+  g.addColorStop(0, '#1d1033'); g.addColorStop(0.45, '#5a2747'); g.addColorStop(0.8, '#b85a3c'); g.addColorStop(1, '#e08a4a');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, W);
+  ctx.fillStyle = 'rgba(255,240,220,.7)'; for (const [x, y, s] of stars) ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = '#3b1b2c';   // dunes
+  ctx.beginPath(); ctx.moveTo(0, 430); ctx.bezierCurveTo(120, 380, 220, 440, 320, 410); ctx.bezierCurveTo(400, 388, 450, 400, 480, 396); ctx.lineTo(480, 480); ctx.lineTo(0, 480); ctx.fill();
+  ctx.fillStyle = '#2a1220';
+  ctx.beginPath(); ctx.moveTo(0, 456); ctx.bezierCurveTo(140, 420, 300, 470, 480, 440); ctx.lineTo(480, 480); ctx.lineTo(0, 480); ctx.fill();
+}
+function roundRect(x, y, w, h, r){ ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function palm(x, y, s, wet){
+  const frond = wet ? '#4cc96a' : '#9a7a44', dark = wet ? '#2f8f4c' : '#6e5430';
+  if (wet) { ctx.fillStyle = 'rgba(76,201,106,.28)'; ctx.beginPath(); ctx.ellipse(x, y + s * 0.42, s * 0.62, s * 0.18, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.strokeStyle = '#7a4a2a'; ctx.lineWidth = s * 0.12; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x - s * 0.06, y + s * 0.42); ctx.quadraticCurveTo(x - s * 0.02, y, x + s * 0.08, y - s * 0.22); ctx.stroke();
+  const tx = x + s * 0.08, ty = y - s * 0.24;
+  [[-2.7, 1], [-2.0, 0.9], [-1.2, 0.95], [-0.45, 1], [0.25, 0.9]].forEach(([a, l], i) => {
+    ctx.fillStyle = i % 2 ? dark : frond; ctx.beginPath(); ctx.moveTo(tx, ty);
+    const ex = tx + Math.cos(a) * s * 0.55 * l, ey = ty + Math.sin(a) * s * 0.55 * l + s * 0.12;
+    ctx.quadraticCurveTo(tx + Math.cos(a - 0.35) * s * 0.4, ty + Math.sin(a - 0.35) * s * 0.4, ex, ey);
+    ctx.quadraticCurveTo(tx + Math.cos(a + 0.2) * s * 0.3, ty + Math.sin(a + 0.2) * s * 0.3 + s * 0.06, tx, ty); ctx.fill();
+  });
+  if (wet) { ctx.fillStyle = '#ffcf5a'; ctx.beginPath(); ctx.arc(tx - s * 0.04, ty + s * 0.06, s * 0.05, 0, 7); ctx.arc(tx + s * 0.06, ty + s * 0.07, s * 0.05, 0, 7); ctx.fill(); }
+}
+function tile(c){
+  const n = L.n, cell = BOARD.size / n, x0 = BOARD.x + (c % n) * cell, y0 = BOARD.y + ((c / n) | 0) * cell, pad = 2.5;
+  const cx = x0 + cell / 2, cy = y0 + cell / 2, wet = clock >= L.wetAt[c], wetK = Math.max(0, Math.min(1, (clock - L.wetAt[c]) / 0.12));
+  // sandstone block
+  roundRect(x0 + pad, y0 + pad, cell - pad * 2, cell - pad * 2, cell * 0.16);
+  const g = ctx.createLinearGradient(x0, y0, x0, y0 + cell); g.addColorStop(0, '#f0c48c'); g.addColorStop(1, '#d69a62');
+  ctx.fillStyle = g; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,240,210,.55)'; ctx.lineWidth = 1.5; ctx.stroke();
+  // speckles, fixed per tile
+  const r = rng(c * 31 + 7); ctx.fillStyle = 'rgba(150,90,50,.35)';
+  for (let i = 0; i < 6; i++) ctx.fillRect(x0 + 8 + r() * (cell - 16), y0 + 8 + r() * (cell - 16), 2, 2);
+  // the channel, turned by its animated angle
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(L.anim[c] * Math.PI / 180);
+  const m = L.base[c], half = cell / 2, gw = cell * 0.3;
+  const arms = [0, 1, 2, 3].filter(d => m & (1 << d));
+  const path = () => { ctx.beginPath(); for (const d of arms) { ctx.moveTo(0, 0); ctx.lineTo(DX[d] * half, DY[d] * half); } };
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+  path(); ctx.strokeStyle = '#8f5534'; ctx.lineWidth = gw; ctx.stroke();
+  ctx.fillStyle = '#8f5534'; ctx.beginPath(); ctx.arc(0, 0, gw / 2, 0, 7); ctx.fill();
+  path(); ctx.strokeStyle = '#6e3b22'; ctx.lineWidth = gw * 0.55; ctx.stroke();
+  if (wet) {
+    ctx.globalAlpha = wetK;
+    path(); ctx.strokeStyle = '#2fc9bd'; ctx.lineWidth = gw * 0.72; ctx.stroke();
+    ctx.fillStyle = '#2fc9bd'; ctx.beginPath(); ctx.arc(0, 0, gw * 0.36, 0, 7); ctx.fill();
+    path(); ctx.strokeStyle = 'rgba(190,255,248,.8)'; ctx.lineWidth = gw * 0.16; ctx.setLineDash([gw * 0.5, gw * 0.7]); ctx.lineDashOffset = -clock * 30; ctx.stroke(); ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+  if (c === L.src) {   // the spring: a stone basin
+    ctx.fillStyle = '#b9824f'; ctx.beginPath(); ctx.arc(cx, cy, cell * 0.3, 0, 7); ctx.fill();
+    ctx.fillStyle = '#2fc9bd'; ctx.beginPath(); ctx.arc(cx, cy, cell * 0.22, 0, 7); ctx.fill();
+    ctx.strokeStyle = 'rgba(210,255,250,.85)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 2; i++) { const k = (clock * 0.8 + i / 2) % 1; ctx.globalAlpha = 1 - k; ctx.beginPath(); ctx.arc(cx, cy, cell * 0.06 + k * cell * 0.15, 0, 7); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+  if (isPalm(L, c)) palm(cx, cy - cell * 0.02, cell * 0.62, wet && wetK > 0.5);
+}
+function draw(){
+  backdrop();
+  // board shadow and frame
+  ctx.fillStyle = 'rgba(30,10,10,.45)'; roundRect(BOARD.x - 4, BOARD.y + 2, BOARD.size + 8, BOARD.size + 10, 22); ctx.fill();
+  ctx.fillStyle = '#7a4a30'; roundRect(BOARD.x - 6, BOARD.y - 6, BOARD.size + 12, BOARD.size + 12, 22); ctx.fill();
+  for (let c = 0; c < L.n * L.n; c++) tile(c);
+  if (DEBUG) {
+    ctx.lineWidth = 1; ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = '#3f3'; ctx.strokeRect(SAFE.x0, SAFE.y0, SAFE.x1 - SAFE.x0, SAFE.y1 - SAFE.y0);
+    ctx.strokeStyle = '#39f'; ctx.strokeRect(0, BAND.y0, W, BAND.y1 - BAND.y0);
+    ctx.strokeStyle = '#f44'; ctx.strokeRect(CAMERA.x0, CAMERA.y0, CAMERA.x1 - CAMERA.x0, CAMERA.y1 - CAMERA.y0);
+    ctx.setLineDash([]);
+  }
+}
+
+// ---------- Loop: logic at a fixed 60 Hz, drawing with requestAnimationFrame ----------
+const DT = 1 / 60; let acc = 0, last = performance.now();
+function update(dt){
+  if (frozen) return;
+  clock += dt;
+  for (let i = 0; i < L.anim.length; i++) { const target = L.rot[i] * 90; let d = target - L.anim[i]; d = ((d % 360) + 540) % 360 - 180; L.anim[i] += d * Math.min(1, dt * 18); if (Math.abs(d) < 0.5) L.anim[i] = target; }
+  if (state === 'won' && clock >= clearAt) { state = 'clear'; sfx.clear(); vibrate([20, 40, 20]); paintHud(); }
+}
+function frame(t){ acc += Math.min(0.25, (t - last) / 1000); last = t; while (acc >= DT) { update(DT); acc -= DT; } draw(); requestAnimationFrame(frame); }
+// The start screen shows level 1 already watered, as a picture of the goal
+function solveAll(T){ for (let c = 0; c < T.n * T.n; c++) while (open(T, c) !== T.solution[c]) T.rot[c] = (T.rot[c] + 1) & 3; T.anim = T.rot.map(k => k * 90); T.wetAt.fill(Infinity); flow(T, -10); }
+solveAll(L); paintHud(); requestAnimationFrame(frame);
+
+// For the checker, the screenshots and the tests: fixed scenes, no network, no saving.
+window.charm = { pages: 1, go(){},
+  state(s){
+    frozen = false; muted = true;
+    if (s === 'start') { L = makeLevel(1); solveAll(L); state = 'start'; best = 0; }
+    if (s === 'playing' || s === 'hero') {   // level 6: most channels running, a few still to turn
+      L = makeLevel(6); solveAll(L);
+      const r = rng(5), n = L.n * L.n, off = s === 'hero' ? [3, 9, 17, 21] : [1, 3, 7, 9, 13, 17, 21, 24];
+      for (const c of off) if (c !== L.src) L.rot[c] = (L.rot[c] + 1 + ((r() * 2) | 0)) & 3;
+      L.anim = L.rot.map(k => k * 90); L.wetAt.fill(Infinity); flow(L, -10); L.taps = 14; state = 'playing';
+    }
+    if (s === 'clear' || s === 'over') { L = makeLevel(4); solveAll(L); L.taps = 19; state = 'clear'; }
+    paintHud(); clock += 1; draw(); muted = false; frozen = true;
+  },
+  // Proof that a level can be solved by taps alone: tap each tile until it matches the generator's tree.
+  test(level){
+    const T = makeLevel(level), startSolved = solved(T); let taps = 0;
+    for (let c = 0; c < T.n * T.n; c++) for (let k = 0; k < 4 && open(T, c) !== T.solution[c]; k++) { T.rot[c] = (T.rot[c] + 1) & 3; taps++; }
+    return { level, n: T.n, startSolved, solved: solved(T), taps, palms: [...Array(T.n * T.n).keys()].filter(c => isPalm(T, c)).length };
+  }
+};
+</script>
+</body>
+</html>

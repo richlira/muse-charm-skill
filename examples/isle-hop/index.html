@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Isle Hop</title>
+<style>
+/* Isle Hop: a 16-bit style platformer for the Muse Charm, 480 x 480 CSS px.
+   Kip runs on his own across sea stacks at sunset. Tap = jump, tap again in the air = double jump.
+   Character, enemies, art and sounds are original. Pixel art on a 160 x 160 canvas scaled 3x with no
+   smoothing; the HUD uses a 5 x 7 pixel font drawn at 3x (21 px) and 6x (42 px). */
+:root{color-scheme:dark only}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:#000;transform:translate(-50%,-50%)}
+#canvas{position:absolute;left:0;top:0;width:480px;height:480px;image-rendering:pixelated;image-rendering:crisp-edges}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="canvas" width="160" height="160" role="img" aria-label="Isle Hop. Tap to jump, tap again in the air to jump twice."></canvas>
+</div>
+
+<script>
+// ---------- Config (charm-spec.md, sections 2 and 6). Canvas pixels: 1 = 3 CSS px ----------
+const W = 480, P = 160, T = 16;          // a 16 px tile = 48 CSS px = 1 meter
+const SEA = 128;                         // sea surface: y 384 CSS
+const HX = 32;                           // Kip stays at x 96 CSS
+const CEIL = 36;                         // the head never goes above y 108 CSS
+const TOPS = [112, 96, 80];              // island tops: y 336, 288 and 240 CSS (inside the wide band)
+const GRAV = 640, JUMP = 176, JUMP2 = 168, VMAX = 320;
+const COYOTE = 0.08, BUFFER = 0.12;      // forgiving jumps
+const speedAt = m => 56 + Math.min(28, m * 0.045); // px per second: 168 to 252 CSS px per second
+const DEBUG = false;                     // true = safe box (green), wide band (blue) and camera (red)
+
+// ---------- Screen ----------
+const stage = document.getElementById('stage'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+function fit(){ const s = Math.min(innerWidth, innerHeight) / W; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- Storage, vibration and sound ----------
+const STORE_KEY = 'isle-hop.v1';
+const load = () => { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) { return {}; } };
+const save = v => { try { localStorage.setItem(STORE_KEY, JSON.stringify(v)); } catch (e) {} };
+function vibrate(p){ if (!navigator.vibrate || G.muted) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+function tone(f, ms = 80, type = 'square', vol = 0.12, delay = 0, fEnd = 0){
+  if (G.muted) return; const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (fEnd) o.frequency.exponentialRampToValueAtTime(fEnd, t + ms / 1000);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + ms / 1000);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + ms / 1000 + 0.02);
+}
+const sfx = {
+  jump(){ tone(300, 110, 'square', 0.07, 0, 600); },
+  jump2(){ tone(520, 120, 'square', 0.07, 0, 1040); },
+  seed(){ tone(1320, 60, 'triangle', 0.14); tone(1980, 90, 'triangle', 0.1, 0.04); },
+  stomp(){ tone(200, 70, 'square', 0.1, 0, 480); tone(820, 60, 'triangle', 0.1, 0.06); },
+  splash(){ tone(700, 160, 'sawtooth', 0.06, 0, 120); tone(240, 420, 'triangle', 0.14, 0.12, 60); },
+  ouch(){ tone(480, 140, 'square', 0.08, 0, 220); tone(260, 420, 'triangle', 0.15, 0.13, 70); },
+  start(){ [392, 494, 587, 784].forEach((f, i) => tone(f, 110, 'square', 0.07, i * 0.08)); },
+  milestone(){ tone(784, 110, 'triangle', 0.12); tone(1046, 160, 'triangle', 0.1, 0.1); }
+};
+
+// ---------- Pixel helpers ----------
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
+function sprite(rows, pal){
+  const c = mk(rows[0].length, rows.length), x = c.getContext('2d');
+  rows.forEach((row, j) => [...row].forEach((ch, i) => { if (pal[ch]) { x.fillStyle = pal[ch]; x.fillRect(i, j, 1, 1); } }));
+  return c;
+}
+function flipV(c){ const d = mk(c.width, c.height), x = d.getContext('2d'); x.translate(0, c.height); x.scale(1, -1); x.drawImage(c, 0, 0); return d; }
+function rect(x, y, w, h, c){ ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
+
+// 5 x 7 pixel font: each glyph is 7 rows of 5 bits, written in base 32.
+const FONT = { A:'EHHVHHH', B:'UHHUHHU', C:'EHGGGHE', D:'UHHHHHU', E:'VGGUGGV', F:'VGGUGGG', G:'EHGNHHF', H:'HHHVHHH',
+  I:'E44444E', J:'72222IC', K:'HIKOKIH', L:'GGGGGGV', M:'HRLLHHH', N:'HHPLJHH', O:'EHHHHHE', P:'UHHUGGG', Q:'EHHHLID',
+  R:'UHHUKIH', S:'FGGE11U', T:'V444444', U:'HHHHHHE', V:'HHHHHA4', W:'HHHLLLA', X:'HHA4AHH', Y:'HHA4444', Z:'V1248GV',
+  0:'EHJLPHE', 1:'4C4444E', 2:'EH1248V', 3:'V2421HE', 4:'26AIV22', 5:'VGU11HE', 6:'68GUHHE', 7:'V124888', 8:'EHHEHHE',
+  9:'EHHF12C', '!':'4444404', '.':'00000CC', ':':'0CC0CC0', '-':'000V000', "'":'4480000', '?':'EH12404', ',':'0000C48',
+  ' ':'0000000', '/':'11248GG', '+':'044V440', 'x':'0HA4AH0' };
+const B32 = '0123456789ABCDEFGHIJKLMNOPQRSTUV';
+const textW = (s, k) => (s.length * 6 - 1) * k;
+function text(s, x0, y0, k, color, outline = '#1b1035'){
+  for (const pass of [0, 1]) {
+    ctx.fillStyle = pass ? color : outline;
+    [...s].forEach((ch, n) => {
+      const g = FONT[ch] || FONT[' '];
+      for (let j = 0; j < 7; j++) { const bits = B32.indexOf(g[j]);
+        for (let i = 0; i < 5; i++) if (bits & (16 >> i)) {
+          const x = x0 + (n * 6 + i) * k, y = y0 + j * k;
+          if (pass) ctx.fillRect(x, y, k, k); else ctx.fillRect(x - 1, y - 1, k + 2, k + 2);
+        } }
+    });
+  }
+}
+const textC = (s, cx, y, k, c, o) => text(s, Math.round(cx - textW(s, k) / 2), y, k, c, o);
+
+// ---------- Sprites (all original) ----------
+const KIP = { '.':0, k:'#1b1035', g:'#8de36f', G:'#3fa34d', s:'#ffd9b0', S:'#f0a878', t:'#2ec4b6', T:'#178a8a', r:'#ff5a5f', R:'#c23a4a', b:'#7a3b2e' };
+const HEAD = ['......gg....', '.....gG.....', '...kkkkkkk..', '..ksssssssk.', '..ksskssksk.', '..kssssssSk.', '...ksssssk..', '..krrrrrrk..'];
+const BODY = ['...kttttk...', '...kTTTTk...'];
+const kip = (scarf, legs) => sprite([...HEAD, ...scarf, ...BODY, ...legs], KIP);
+const SCARF_A = ['rRrkttttk...', '.r.kttTtk...'], SCARF_B = ['.rRkttttk...', 'r..kttTtk...'];
+const KIP_RUN = [kip(SCARF_A, ['....bb.bb...', '...bb...bb..']), kip(SCARF_B, ['.....bbb....', '.....bb.bb..']), kip(SCARF_A, ['....bb..bb..', '....b....bb.'])];
+const KIP_JUMP = kip(['rRrkttttk...', '...kttTtk...'], ['....bbbb....', '............']);
+const KIP_FALL = kip(['.rRkttttk...', 'r..kttTtk...'], ['...bb..bb...', '...b....b...']);
+const KIP_DEAD = flipV(KIP_FALL);
+const CRAB_PAL = { c:'#ff7b5c', C:'#c2413a', w:'#ffffff', k:'#1b1035' };
+const CRAB = [sprite(['C........C', 'cC......Cc', '.cccccccc.', 'cwkccccwkc', 'cccccccccc', '.CCCCCCCC.', 'C.C....C.C'], CRAB_PAL),
+              sprite(['.C......C.', 'Cc......cC', '.cccccccc.', 'cwkccccwkc', 'cccccccccc', '.CCCCCCCC.', '.C.C..C.C.'], CRAB_PAL)];
+const CRAB_FLAT = sprite(['cC......Cc', 'cwkccccwkc', 'CCCCCCCCCC'], CRAB_PAL);
+const URCHIN = sprite(['p...p...p', '.p.uuu.p.', '..uUUuu..', 'puuUuuuup', '..uuuuu..', '.uuuuuuu.'], { u:'#4b2a6b', U:'#9a6bc4', p:'#ff6fa3' });
+const SEED = [sprite(['..y..', '.yYy.', 'yYwYy', '.yYy.', '..y..'], { y:'#ffb347', Y:'#ffe08a', w:'#ffffff' }),
+              sprite(['..y..', '.yYy.', 'yYYYy', '.yYy.', '..y..'], { y:'#ff9a3c', Y:'#ffd27a' })];
+
+// ---------- Backdrop: sky with a striped sun, far islands and clouds (drawn once) ----------
+const SKY = ['#170b2e', '#2a1450', '#4a1d6b', '#7a2a78', '#b23c7a', '#e25a72', '#f88a6a', '#ffb877'];
+const SUN = { x: 116, y: 98, r: 26 };
+const sky = (() => {
+  const c = mk(P, SEA), x = c.getContext('2d');
+  for (let b = 0; b < SKY.length; b++) {
+    x.fillStyle = SKY[b]; x.fillRect(0, b * 16, P, 16);
+    if (b) { for (let y = b * 16 - 2; y < b * 16; y++) for (let i = y & 1; i < P; i += 2) x.fillRect(i, y, 1, 1);
+             x.fillStyle = SKY[b - 1]; for (let i = (b & 1) * 2; i < P; i += 4) x.fillRect(i, b * 16, 1, 1); }
+  }
+  x.fillStyle = '#ffe8f0';
+  for (let n = 0; n < 26; n++) { const sx = hash(n, 1) % P, sy = 2 + hash(n, 2) % 40; x.fillRect(sx, sy, 1, 1); if (n % 7 === 0) { x.fillRect(sx - 1, sy, 3, 1); x.fillRect(sx, sy - 1, 1, 3); } }
+  for (let dy = -SUN.r; dy <= SUN.r; dy++) {
+    const half = Math.floor(Math.sqrt(SUN.r * SUN.r - dy * dy)), k = (dy + SUN.r) / (2 * SUN.r);
+    if (dy > 2 && (dy - 2) % 6 < 1 + Math.floor((dy - 2) / 7)) continue; // retro stripes in the lower half
+    x.fillStyle = k < 0.3 ? '#fff1b8' : k < 0.55 ? '#ffd27a' : k < 0.78 ? '#ffae66' : '#ff8a5c';
+    x.fillRect(SUN.x - half, SUN.y + dy, half * 2 + 1, 1);
+  }
+  return c;
+})();
+const far = (() => {
+  const c = mk(320, 40), x = c.getContext('2d'), TAU = Math.PI * 2;
+  x.fillStyle = '#5a2266';
+  for (let i = 0; i < 320; i++) {
+    const h = Math.round(9 + 4 * Math.sin(i / 320 * TAU * 3) + 3 * Math.sin(i / 320 * TAU * 7 + 1) + 2 * Math.sin(i / 320 * TAU * 13 + 2));
+    x.fillRect(i, 40 - h, 1, h);
+  }
+  const palm = sprite(['..ff..ff..', '.f..ff..f.', 'f...ff...f', '....f.....', '....f.....', '...f......', '...f......', '...f......'], { f:'#5a2266' });
+  for (const px of [36, 118, 204, 262]) {
+    const h = Math.round(9 + 4 * Math.sin(px / 320 * TAU * 3) + 3 * Math.sin(px / 320 * TAU * 7 + 1) + 2 * Math.sin(px / 320 * TAU * 13 + 2));
+    x.drawImage(palm, px - 4, 40 - h - 7);
+  }
+  return c;
+})();
+const mid = (() => {                     // middle layer: hazy sea stacks with palms, slower than the islands
+  const c = mk(400, 52), x = c.getContext('2d'), col = '#9a3f7a', lit = '#b4528a';
+  const palm = sprite(['.gg...gg.', 'g..g.g..g', '...ggg...', '....t....', '....t....', '...t.....', '...t.....'], { g:col, t:col });
+  for (const [px, w, hh] of [[30, 20, 26], [150, 12, 34], [170, 9, 18], [290, 24, 30]]) {
+    for (let j = 0; j < hh; j++) { const inset = j < 4 ? [3, 1, 1, 0][j] : 0, wob = (hash(px, j) % 3 === 0) ? 1 : 0;
+      x.fillStyle = col; x.fillRect(px + inset + wob, 52 - hh + j, w - 2 * inset - wob, 1);
+      x.fillStyle = lit; x.fillRect(px + inset + wob, 52 - hh + j, 1, 1); }
+    x.drawImage(palm, px + Math.floor(w / 2) - 4, 52 - hh - 7);
+  }
+  return c;
+})();
+const clouds = (() => {
+  const c = mk(320, 56), x = c.getContext('2d');
+  const disc = (cx, cy, r, col) => { x.fillStyle = col; for (let dy = -r; dy <= r; dy++) { const h = Math.floor(Math.sqrt(r * r - dy * dy)); x.fillRect(cx - h, cy + dy, 2 * h + 1, 1); } };
+  const cloud = (x0, y0, s) => {
+    const puffs = [[6, 7, 5], [15, 4, 7], [26, 6, 6], [34, 9, 4]].map(([a, b, r]) => [x0 + a * s, y0 + b * s, Math.round(r * s)]);
+    for (const [a, b, r] of puffs) disc(a, b + 2, r, '#b2507a');
+    for (const [a, b, r] of puffs) disc(a, b, r, '#f08a8a');
+    for (const [a, b, r] of puffs) disc(a - 1, b - 1, Math.max(1, r - 2), '#ffc2a8');
+    x.fillStyle = '#b2507a'; x.fillRect(x0 + 2 * s, y0 + 11 * s, 34 * s, 2);
+  };
+  cloud(6, 6, 1); cloud(96, 26, 0.8); cloud(170, 2, 1.1); cloud(250, 30, 0.7);
+  return c;
+})();
+
+// ---------- Seeded random (same seed, same level: the tests rely on it) ----------
+function rng(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// Time in the air with a double jump at the top, landing at the same height: the widest gap uses 70 % of it.
+const AIR2 = (() => { let y = 0, vy = -JUMP, t = 0, done = false; const dt = 1 / 60;
+  while (t < 3) { vy += GRAV * dt; y += vy * dt; t += dt; if (!done && vy >= 0) { vy = -JUMP2; done = true; } if (done && y >= 0) break; } return t; })();
+
+// ---------- The world: sea stacks built ahead of Kip ----------
+let M, h, G;
+function islandArt(s){
+  const w = s.w, hh = SEA - s.top + 3, c = mk(w + 2, hh + 2), x = c.getContext('2d');
+  const px = (i, j, col) => { x.fillStyle = col; x.fillRect(i + 1, j + 2, 1, 1); };
+  for (let j = 8; j < hh; j++) for (let i = 0; i < w; i++) {
+    const n = hash(i + s.x, j);
+    let col = i < 2 ? '#b05a66' : i >= w - 2 ? '#5e2840' : '#8a3f52';
+    if ((j + (Math.floor((i + s.x) / 7) & 1) * 5) % 10 === 0 && n % 5) col = '#5e2840';
+    else if (n % 23 === 0) col = '#a8506a'; else if (n % 29 === 0) col = '#6e3048';
+    px(i, j, col);
+  }
+  for (let j = 3; j < 8; j++) for (let i = 0; i < w; i++) px(i, j, hash(i + s.x, j + 99) % 7 === 0 ? '#8a4530' : j === 7 ? '#7a3a2c' : '#b0603e');
+  for (let i = -1; i <= w; i++) { px(i, 1, '#3fa34d'); px(i, 2, '#3fa34d'); }
+  for (let i = 0; i < w; i++) { px(i, 0, '#b8f07a'); px(i, 1, '#6fcf5a'); const n = hash(i + s.x, 7); if (n % 5 === 0) px(i, 3, '#3fa34d'); if (n % 11 === 0) px(i, 4, '#3fa34d'); }
+  for (let i = 2; i < w - 2; i += 3) { const n = hash(i + s.x, 3) % 8;
+    if (n < 2) { px(i, -1, '#3fa34d'); px(i, -2, n ? '#ffe08a' : '#ff8fb3'); } else if (n < 4) px(i, -1, '#6fcf5a'); }
+  return c;
+}
+function newWorld(seed){ return { rnd: rng(seed), isl: [], seeds: [], crabs: [], urchins: [], next: -48, last: 112 }; }
+function island(x, tiles, top){ const s = { x, w: tiles * T, top }; s.art = islandArt(s); M.isl.push(s); M.next = x + s.w; M.last = top; return s; }
+function generate(untilX){
+  while (M.next < untilX) {
+    const r = M.rnd, m = Math.max(0, M.next / T), v = speedAt(m);
+    const top = (opts => opts[Math.floor(r() * opts.length)])(TOPS.filter(t => t >= M.last - 16));
+    let maxGap = Math.floor(0.7 * v * AIR2 / T) - (top < M.last ? 1 : 0);
+    maxGap = Math.max(1, Math.min(maxGap, m < 40 ? 2 : 3));
+    const gap = 1 + Math.floor(r() * maxGap), tiles = 3 + Math.floor(r() * (m < 120 ? 5 : 4));
+    const gx = M.next, prev = M.last, s = island(gx + gap * T, tiles, top);
+    if (r() < 0.75) for (let k = 0; k < 3; k++)                // a seed arc over the gap rewards the jump
+      M.seeds.push({ x: gx + (gap * T + 8) * (k + 0.5) / 3 - 6, y: Math.min(prev, top) - (k === 1 ? 34 : 28), taken: false });
+    if (tiles >= 5 && m > 12) {                               // hazards leave the landing zone (first 2-3 tiles) clear
+      const roll = r();
+      if (roll < 0.38) M.urchins.push({ x: s.x + T * (2 + Math.floor(r() * (tiles - 3))) + 4, top });
+      else if (roll < 0.76 && tiles >= 6) M.crabs.push({ x0: s.x + 48, x1: s.x + s.w - 4, top, ph: r() * 6, alive: true, flat: 0 });
+    }
+    if (tiles >= 4 && r() < 0.35) for (let k = 0; k < 3; k++) M.seeds.push({ x: s.x + 10 + k * 10, y: top - 14, taken: false });
+  }
+}
+function prune(x){
+  M.isl = M.isl.filter(s => s.x + s.w > x); M.seeds = M.seeds.filter(o => o.x > x - 8);
+  M.crabs = M.crabs.filter(o => o.x1 > x); M.urchins = M.urchins.filter(o => o.x > x - 12);
+}
+const crabX = (c, t) => c.x0 + (c.x1 - c.x0 - 10) * (0.5 - 0.5 * Math.cos(t * 0.9 + c.ph));
+
+// ---------- Kip's physics. sim = the bot's simulation: it never changes the world ----------
+function tryJump(k){
+  if (k.onGround || k.coyote > 0) { k.vy = -JUMP; k.onGround = false; k.coyote = 0; return 1; }
+  if (k.jumps > 0) { k.vy = -JUMP2; k.jumps = 0; return 2; }
+  return 0;
+}
+function step(k, dt, sim){
+  const v = speedAt(Math.max(0, (k.x - G.x0) / T)), prevB = k.y + 14;
+  k.vy = Math.min(k.vy + GRAV * dt, VMAX); k.y += k.vy * dt; k.t += dt;
+  if (!k.wall) k.x += v * dt;
+  if (k.y + 2 < CEIL) { k.y = CEIL - 2; if (k.vy < 0) k.vy = 0; }
+  const l = k.x + 3, r = k.x + 9;
+  let land = null;
+  if (k.vy >= 0) for (const s of M.isl) if (r > s.x && l < s.x + s.w && prevB <= s.top + 0.01 && k.y + 14 >= s.top) { land = s; break; }
+  if (land) { k.y = land.top - 14; k.vy = 0; k.jumps = 1; k.coyote = COYOTE; k.onGround = true; }
+  else { if (k.onGround) k.coyote = COYOTE; k.onGround = false; k.coyote = Math.max(0, k.coyote - dt); }
+  if (!k.wall) for (const s of M.isl) if (k.y + 14 > s.top + 1 && r > s.x && l < s.x) { k.wall = true; k.x = s.x - 9.01; break; }
+  if (k.y + 14 > SEA + 6) return 'splash';
+  for (const u of M.urchins) if (k.x + 9 > u.x + 1 && k.x + 3 < u.x + 8 && k.y + 14 > u.top - 5) return 'thorn';
+  let ev = null;
+  for (const c of M.crabs) {
+    if (!c.alive || (sim && k.killed && k.killed.has(c))) continue;
+    const cx = crabX(c, k.t), m = sim ? 2 : 0;
+    if (k.x + 9 > cx + 2 - m && k.x + 3 < cx + 8 + m && k.y + 14 > c.top - 5 && k.y + 2 < c.top) {
+      if (k.vy > 0 && prevB <= c.top - 2) { k.vy = -150; k.jumps = 1; ev = { stomp: c }; if (sim) { k.killed = new Set(k.killed || []); k.killed.add(c); } }
+      else return 'crab';
+    }
+  }
+  return ev;
+}
+
+// ---------- Bot: finds a path that survives 1.5 s. Tests and screenshots only (proves the level is fair) ----------
+function plan(){
+  const dt = 1 / 60, H = 96, DEC = 3, memo = new Map();
+  const clone = o => ({ x: o.x, y: o.y, vy: o.vy, t: o.t, onGround: o.onGround, coyote: o.coyote, jumps: o.jumps, wall: o.wall, killed: o.killed || null });
+  const run = (s, press) => { if (press && !tryJump(s)) return null; for (let i = 0; i < DEC; i++) if (typeof step(s, dt, true) === 'string') return null; return s; };
+  function ok(s, f){
+    if (f >= H) return true;
+    const key = `${f}|${Math.round(s.y)}|${Math.round(s.vy / 8)}|${s.jumps}|${+s.onGround}|${+s.wall}|${s.killed ? s.killed.size : 0}`;
+    if (memo.has(key)) return memo.get(key);
+    let res = false;
+    for (const p of [0, 1]) { const n = run(clone(s), p); if (n && ok(n, f + DEC)) { res = true; break; } }
+    memo.set(key, res); return res;
+  }
+  for (const p of [0, 1]) { const n = run(clone(h), p); if (n && ok(n, DEC)) return p; }
+  return 1;
+}
+
+// ---------- Game state ----------
+G = { state: 'start', best: load().best || 0, seeds: 0, meters: 0, buffer: 0, bot: false, botWait: 0, muted: false,
+      frozen: false, dieT: 0, overAt: 0, count: 0, prev: 'playing', reason: '', newBest: false, shake: 0, x0: 0, clock: 0, mile: 0 };
+let fx = [];
+function reset(seed = (Math.random() * 1e9) | 0){
+  M = newWorld(seed);
+  island(-48, 14, 112);
+  h = { x: 0, y: 112 - 14, vy: 0, t: 0, onGround: true, coyote: 0, jumps: 1, wall: false, killed: null };
+  G.x0 = 0; G.seeds = 0; G.meters = 0; G.buffer = 0; G.shake = 0; G.mile = 0; G.botWait = 0; fx = [];
+  generate(P + 96);
+}
+function begin(seed){ reset(seed); G.state = 'playing'; sfx.start(); }
+function press(){
+  const j = tryJump(h);
+  if (!j) { G.buffer = BUFFER; return; }
+  G.buffer = 0;
+  if (j === 1) { sfx.jump(); for (let i = 0; i < 4; i++) fx.push({ x: h.x + 3 + i * 2, y: h.y + 14, vx: -24 + i * 10, vy: -10, life: 0.3, c: '#ffe0c0' }); }
+  else { sfx.jump2(); vibrate(8); for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; fx.push({ x: h.x + 6, y: h.y + 12, vx: Math.cos(a) * 40, vy: Math.sin(a) * 20, life: 0.35, c: '#ffffff' }); } }
+}
+function die(reason){
+  G.state = 'dying'; G.dieT = 0.9; G.reason = reason; G.shake = 0.25; vibrate([30, 40, 30]);
+  if (reason === 'splash') { sfx.splash(); for (let i = 0; i < 16; i++) fx.push({ x: h.x + 6, y: SEA, vx: (Math.random() - 0.5) * 70, vy: -40 - Math.random() * 60, life: 0.8, c: i % 2 ? '#a8e8ff' : '#ffffff', g: 1 }); }
+  else { sfx.ouch(); h.vy = -150; }
+}
+function finish(){
+  G.state = 'over'; G.overAt = performance.now();
+  G.newBest = G.meters > G.best;
+  if (G.newBest) { G.best = G.meters; save({ best: G.best }); }
+}
+
+// ---------- Input: tap anywhere, on pointerdown (never click) ----------
+stage.addEventListener('pointerdown', e => {
+  e.preventDefault(); audio();
+  if (G.state === 'start') return begin();
+  if (G.state === 'playing') return press();
+  if (G.state === 'over' && performance.now() - G.overAt > 500) begin();
+});
+// Pause when the Space stops being visible; on return, count 3, 2, 1.
+function hide(){ if (G.state === 'playing') { G.state = 'paused'; G.count = 3; } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) hide(); });
+addEventListener('pagehide', hide);
+
+// ---------- Loop: logic at a fixed 60 Hz, drawing with requestAnimationFrame ----------
+const DT = 1 / 60;
+function update(dt){
+  G.clock += dt;
+  if (G.frozen) return;
+  if (G.state === 'paused') { if (!document.hidden) { G.count -= dt; if (G.count <= 0) G.state = 'playing'; } return; }
+  fx = fx.filter(p => (p.life -= dt) > 0);
+  for (const p of fx) { p.x += p.vx * dt; p.y += p.vy * dt; if (p.g) p.vy += 300 * dt; }
+  for (const c of M.crabs) if (!c.alive && c.flat > 0) c.flat -= dt;
+  G.shake = Math.max(0, G.shake - dt);
+  if (G.state === 'dying') {
+    if (G.reason !== 'splash') { h.vy += GRAV * dt; h.y += h.vy * dt; }
+    if ((G.dieT -= dt) <= 0) finish(); return;
+  }
+  if (G.state !== 'playing') { h.t += dt; return; }
+  if (G.bot && G.botWait-- <= 0) { if (plan()) press(); G.botWait = 2; }
+  const ev = step(h, dt, false);
+  if (typeof ev === 'string') return die(ev);
+  if (ev && ev.stomp) { ev.stomp.alive = false; ev.stomp.flat = 0.5; ev.stomp.fx = crabX(ev.stomp, h.t); sfx.stomp(); vibrate(15);
+    for (let i = 0; i < 6; i++) fx.push({ x: ev.stomp.fx + 5, y: ev.stomp.top - 3, vx: (i - 2.5) * 14, vy: -30, life: 0.35, c: '#ffd27a' }); }
+  if (G.buffer > 0) { G.buffer -= dt; if (h.onGround) press(); }
+  for (const s of M.seeds) if (!s.taken && h.x + 10 > s.x && h.x + 2 < s.x + 5 && h.y + 14 > s.y && h.y + 1 < s.y + 5) {
+    s.taken = true; G.seeds++; sfx.seed(); vibrate(8);
+    for (let i = 0; i < 5; i++) fx.push({ x: s.x + 2, y: s.y + 2, vx: (i - 2) * 16, vy: -24 + Math.abs(i - 2) * 6, life: 0.4, c: '#ffe08a' });
+  }
+  G.meters = Math.max(0, Math.floor((h.x - G.x0) / T));
+  if (Math.floor(G.meters / 100) > G.mile) { G.mile = Math.floor(G.meters / 100); sfx.milestone(); }
+  generate(h.x + P + 64); prune(h.x - HX - 24);
+}
+
+function draw(){
+  const t = G.clock, cam = Math.floor(h.x) - HX;
+  const sx = G.shake > 0 ? Math.round((Math.random() - 0.5) * 4) : 0;
+  ctx.save(); ctx.translate(sx, 0);
+  ctx.drawImage(sky, 0, 0);
+  const fo = Math.floor(cam * 0.12) % 320; ctx.drawImage(far, -fo, 92); ctx.drawImage(far, 320 - fo, 92);
+  const co = Math.floor(cam * 0.25 + t * 2) % 320; ctx.drawImage(clouds, -co, 6); ctx.drawImage(clouds, 320 - co, 6);
+  const mo = Math.floor(cam * 0.45) % 400; ctx.drawImage(mid, -mo, 78); ctx.drawImage(mid, 400 - mo, 78);
+  // Sea, with the sun's reflection
+  [['#3a1f6e', 0], ['#2c1757', 6], ['#21104a', 14], ['#170a36', 22]].forEach(([c, y]) => rect(0, SEA + y, P, 32 - y, c));
+  for (let y = SEA + 2; y < P; y += 2) {
+    const half = Math.round(24 - (y - SEA) * 0.45), off = Math.round(Math.sin(t * 1.7 + y * 0.9) * 2);
+    for (let i = -half; i < half; i += 7) rect(SUN.x + i + off, y, 3 + ((y * 7 + i * 3) & 3), 1, (y & 2) ? '#ffd27a' : '#ff9e5e');
+  }
+  for (let n = 0; n < 9; n++) { const x = ((hash(n, 5) % 200) - Math.floor(cam * 0.6)) % 180; rect(x < -20 ? x + 180 : x, SEA + 4 + (hash(n, 6) % 26), 4, 1, '#4a2d8a'); }
+  // Islands, foam and things on them
+  for (const s of M.isl) {
+    const x = Math.round(s.x - cam); if (x > P || x + s.w < 0) continue;
+    ctx.drawImage(s.art, x - 1, s.top - 2);
+    const fo = Math.floor(t * 6) & 1;
+    rect(x - 3 - fo, SEA, 3, 1, '#ffd6e8'); rect(x + s.w + fo, SEA, 3, 1, '#ffd6e8'); rect(x - 6 + fo, SEA + 1, 2, 1, '#c9a0d8'); rect(x + s.w + 4 - fo, SEA + 1, 2, 1, '#c9a0d8');
+    rect(x, SEA + 1, s.w, 3, 'rgba(94,40,64,.55)');
+  }
+  for (const u of M.urchins) ctx.drawImage(URCHIN, Math.round(u.x - cam), u.top - 6);
+  for (const c of M.crabs) {
+    if (c.alive) ctx.drawImage(CRAB[Math.floor(t * 6) & 1], Math.round(crabX(c, h.t) - cam), c.top - 7);
+    else if (c.flat > 0) ctx.drawImage(CRAB_FLAT, Math.round(c.fx - cam), c.top - 3);
+  }
+  for (const s of M.seeds) if (!s.taken) ctx.drawImage(SEED[Math.floor(t * 4 + s.x) & 1], Math.round(s.x - cam), Math.round(s.y + Math.sin(t * 4 + s.x) * 1.2));
+  // Kip
+  let spr = KIP_RUN[Math.floor(h.t * 12) % 3];
+  if (G.state === 'start') spr = Math.floor(t * 2) % 4 === 3 ? KIP_RUN[1] : KIP_RUN[0];
+  else if (G.state === 'dying' || (G.state === 'over' && G.reason !== 'splash')) spr = KIP_DEAD;
+  else if (!h.onGround) spr = h.vy < 0 ? KIP_JUMP : KIP_FALL;
+  if (!((G.state === 'over' || G.state === 'dying') && G.reason === 'splash' && h.y + 14 > SEA + 6)) ctx.drawImage(spr, Math.round(h.x - cam), Math.round(h.y));
+  for (const p of fx) rect(p.x - cam, p.y, 1, 1, p.c);
+  ctx.restore();
+  hud();
+}
+
+function hud(){
+  const blink = Math.floor(G.clock * 1.6) % 2 === 0;
+  if (G.state === 'start') {
+    textC('ISLE', 80, 24, 4, '#ffe08a'); textC('HOP', 80, 56, 4, '#ffe08a');
+    textC('TAP TO JUMP', 80, 90, 1, '#ffffff');
+    textC(Math.floor(G.clock / 2.4) % 2 ? 'TAP TWICE: HIGHER' : 'TAP TO START', 80, 134, 1, blink ? '#ffffff' : '#ffd0e0');
+    if (G.best) textC(`BEST ${G.best} M`, 80, 146, 1, '#ffd0e0');
+    return;
+  }
+  if (G.state === 'playing' || G.state === 'dying' || G.state === 'paused') {
+    textC(`${G.meters} M`, 80, 22, 2, '#ffffff');
+    ctx.drawImage(SEED[0], 104, 11); text(`${G.seeds}`, 112, 10, 1, '#ffe08a');
+  }
+  if (G.state === 'paused') { rect(0, 0, P, P, 'rgba(23,11,46,.55)'); textC(`${Math.ceil(G.count)}`, 80, 52, 5, '#ffe08a'); textC('GET READY', 80, 96, 1, '#ffffff'); }
+  if (G.state === 'over') {
+    rect(0, 0, P, P, 'rgba(23,11,46,.5)');
+    textC(G.reason === 'splash' ? 'SPLASH!' : 'OUCH!', 80, 36, 3, '#ffe08a');
+    textC(`${G.meters} M`, 80, 66, 2, '#ffffff');
+    textC(G.newBest ? 'NEW BEST!' : `BEST ${G.best} M`, 80, 88, 1, G.newBest ? '#8de36f' : '#ffd0e0');
+    ctx.drawImage(SEED[0], 66, 101); text(`x${G.seeds}`, 73, 100, 1, '#ffe08a');
+    if (blink) textC('TAP TO RETRY', 80, 134, 1, '#ffffff');
+  }
+}
+
+let acc = 0, last = performance.now();
+function frame(now){
+  acc += Math.min(0.25, (now - last) / 1000); last = now;
+  while (acc >= DT) { update(DT); acc -= DT; }
+  draw(); requestAnimationFrame(frame);
+}
+reset(1); requestAnimationFrame(frame);
+
+if (DEBUG) stage.insertAdjacentHTML('beforeend', `<svg width="480" height="480" style="position:absolute;inset:0;pointer-events:none">
+  <rect x="48" y="48" width="384" height="384" fill="none" stroke="#3f3" stroke-dasharray="6 6"/>
+  <rect x="176" y="0" width="128" height="64" fill="rgba(255,60,60,.25)" stroke="#f44"/>
+  <line x1="0" x2="480" y1="144" y2="144" stroke="#39f" stroke-dasharray="4 6"/><line x1="0" x2="480" y1="336" y2="336" stroke="#39f" stroke-dasharray="4 6"/></svg>`);
+
+// ---------- For the checker, the screenshots and the tests ----------
+// state(name) paints a fixed scene from a fixed seed, with no network and without saving.
+function simulate(frames){ for (let i = 0; i < frames && G.state === 'playing'; i++) update(DT); }
+window.charm = {
+  pages: 1, go(){},
+  state(s){
+    G.frozen = false; G.muted = true;
+    if (s === 'start') { reset(1); G.state = 'start'; G.clock = 0.2; }
+    if (s === 'playing' || s === 'hero' || s === 'paused') {
+      begin(7); G.bot = true;
+      for (let i = 0; i < 2400 && G.state === 'playing'; i++) { update(DT);
+        if (i > 500 && !h.onGround && Math.abs(h.vy) < 25 && M.seeds.some(o => !o.taken && o.x - h.x > 6 && o.x - h.x < 60) && M.crabs.some(c => c.alive && crabX(c, h.t) - h.x > 30 && crabX(c, h.t) - h.x < 110)) break; }
+      G.bot = false;
+      if (s === 'paused') { G.state = 'paused'; G.count = 2.4; }
+    }
+    if (s === 'over') { begin(7); G.bot = true; simulate(900); G.bot = false; h.vy = 0; G.reason = 'splash'; G.meters = 137; G.seeds = 18; G.best = 212; G.newBest = false; G.state = 'over'; G.overAt = 0; G.clock = 0.1; h.y = SEA + 20; }
+    G.frozen = true; G.muted = false; draw();
+  },
+  // Plays a whole run with the bot, without drawing. Returns how far it got and why it stopped.
+  test(seed, meters = 600){
+    G.frozen = false; G.muted = true; begin(seed); G.bot = true;
+    let f = 0; while (G.state === 'playing' && G.meters < meters && f++ < 60 * 400) update(DT);
+    const out = { seed, meters: G.meters, seeds: G.seeds, reason: G.state === 'playing' ? 'ok' : G.reason };
+    G.bot = false; G.muted = false; reset(1); G.state = 'start'; return out;
+  }
+};
+</script>
+</body>
+</html>

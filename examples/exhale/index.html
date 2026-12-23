@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Exhale</title>
+<style>
+/* Exhale: guided breathing for the Muse Charm, 480 x 480 CSS px. Three pages by swipe: Breath, Pace, Setup.
+   Tap the orb to start or pause. A short vibration marks every change, so it works with eyes closed.
+   No network. The pace and settings are saved in localStorage (sure for the visit; between visits, unconfirmed).
+   Built from templates/app.html (theme base, sea-glass accent). */
+:root{color-scheme:dark only;--sans:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif}
+body[data-theme="base"]{--bg:#000;--surface:#121619;--ink:#f2f7f6;--muted:#b9c6c4;--accent:#5fe3d4;--on-accent:#002b27;--font:var(--sans)}
+
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;
+  touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:var(--font);color:var(--ink)}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:var(--bg);transform:translate(-50%,-50%)}
+#title{position:absolute;left:80px;width:90px;top:28px;height:32px;z-index:5;font:600 22px/32px var(--font);text-align:right;white-space:nowrap;color:var(--ink)}
+#dots{position:absolute;left:316px;top:40px;height:8px;display:flex;gap:8px;z-index:5}
+#dots i{width:8px;height:8px;border-radius:4px;background:var(--muted);opacity:.45;transition:width .2s,opacity .2s}
+#dots i.on{width:22px;opacity:1;background:var(--accent)}
+#track{position:absolute;left:0;top:0;height:480px;display:flex;touch-action:none;will-change:transform}
+.page{position:relative;flex:0 0 480px;width:480px;height:480px}
+canvas{position:absolute;left:0;top:0;width:480px;height:480px;pointer-events:none}
+
+/* Breathe */
+#count{position:absolute;left:170px;width:140px;top:184px;text-align:center;font:300 64px/72px var(--font);font-variant-numeric:tabular-nums;color:#fff;text-shadow:0 2px 12px rgba(0,40,60,.5)}
+#phase{position:absolute;left:48px;width:384px;top:360px;text-align:center;font:600 30px/36px var(--font)}
+#sub{position:absolute;left:48px;width:384px;top:398px;text-align:center;font:500 22px/28px var(--font);color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* Pace and Setup: whole rows are the buttons */
+.opt,.toggle{position:absolute;left:48px;width:384px;height:72px;box-sizing:border-box;border:0;border-radius:20px;
+  background:var(--surface);color:var(--ink);text-align:left;padding:0 20px;font-family:var(--font)}
+.opt b{position:absolute;left:20px;top:10px;font:600 24px/28px var(--font)}
+.opt span{position:absolute;left:20px;top:40px;font:500 22px/24px var(--font);color:var(--muted)}
+.opt i{position:absolute;right:20px;top:24px;width:24px;height:24px;border-radius:12px;box-shadow:inset 0 0 0 3px color-mix(in srgb,var(--muted) 50%,transparent)}
+.opt[aria-checked="true"]{box-shadow:inset 0 0 0 2px var(--accent)}
+.opt[aria-checked="true"] i{box-shadow:inset 0 0 0 7px var(--accent)}
+.toggle{display:flex;align-items:center;justify-content:space-between;font:500 24px/1 var(--font)}
+.toggle .sw{width:64px;height:36px;border-radius:18px;background:color-mix(in srgb,var(--muted) 35%,transparent);position:relative;transition:background .2s}
+.toggle .sw::after{content:"";position:absolute;left:4px;top:4px;width:28px;height:28px;border-radius:14px;background:var(--ink);transition:transform .2s}
+.toggle[aria-checked="true"] .sw{background:var(--accent)}
+.toggle[aria-checked="true"] .sw::after{transform:translateX(28px);background:var(--on-accent)}
+.toggle em{font-style:normal;color:var(--accent);font-weight:600}
+#primary{position:absolute;left:72px;width:336px;top:316px;height:96px;border:0;border-radius:28px;background:var(--accent);color:var(--on-accent);font:600 30px/1 var(--font)}
+.opt:active,.toggle:active,#primary:active{transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){#track{transition:none!important}}
+</style>
+</head>
+<body data-theme="base">
+<div id="stage">
+  <div id="track">
+    <section class="page" data-name="Breath">
+      <canvas id="orb" width="960" height="960"></canvas>
+      <div id="count"></div>
+      <div id="phase">Tap to begin</div>
+      <div id="sub">Swipe for more</div>
+    </section>
+    <section class="page" data-name="Pace">
+      <div id="paces"></div>
+    </section>
+    <section class="page" data-name="Setup">
+      <button class="toggle" id="length" style="top:84px">Length<em></em></button>
+      <button class="toggle" data-setting="vibrate" style="top:168px" role="switch">Vibration<i class="sw"></i></button>
+      <button class="toggle" data-setting="sound" style="top:252px" role="switch">Soft tone<i class="sw"></i></button>
+      <button id="primary" style="top:340px;height:80px">Start</button>
+    </section>
+  </div>
+  <div id="title" data-chrome></div>
+  <div id="dots" aria-hidden="true" data-chrome></div>
+</div>
+
+<script>
+const DEBUG = false; // true = draws the safe box, camera and band to check in the preview
+
+const stage = document.getElementById('stage');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / 480; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+const scale = () => stage.getBoundingClientRect().width / 480;
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+const settings = Object.assign({ vibrate: true, sound: false, pace: 0, minutes: 3 }, load('exhale.v1', {}));
+const keep = () => save('exhale.v1', settings);
+function vibrate(p){ if (!settings.vibrate || !navigator.vibrate) return; try { navigator.vibrate(p); } catch (e) {} }
+let ac = null, master = null;
+function audio(){
+  if (!ac) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+    ac = new AC(); master = ac.createGain(); master.gain.value = 0.45; master.connect(ac.destination); }
+  if (ac.state === 'suspended') ac.resume();
+  return ac;
+}
+addEventListener('pointerdown', () => audio(), { once: true, capture: true });
+// A soft sine that glides with the breath: up while breathing in, down while breathing out.
+function glide(f0, f1, secs){
+  if (!settings.sound) return; const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime;
+  o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f1, t + secs);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.4); g.gain.setValueAtTime(0.08, t + secs - 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + secs);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + secs + 0.05);
+}
+
+// Swipe pager (from the template).
+const track = document.getElementById('track'), pages = [...track.children];
+const title = document.getElementById('title'), dots = document.getElementById('dots');
+pages.forEach(() => dots.appendChild(document.createElement('i')));
+let current = 0;
+function go(i, animate = true){
+  current = Math.max(0, Math.min(pages.length - 1, i));
+  track.style.transition = animate ? 'transform .24s cubic-bezier(.2,.8,.2,1)' : 'none';
+  track.style.transform = `translateX(${-480 * current}px)`;
+  title.textContent = pages[current].dataset.name;
+  [...dots.children].forEach((p, k) => p.classList.toggle('on', k === current));
+}
+let x0 = null, y0 = 0, t0 = 0, dx = 0, horizontal = null, dragging = false;
+track.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); dx = 0; horizontal = null; dragging = false; });
+track.addEventListener('pointermove', e => {
+  if (x0 === null) return;
+  const s = scale(), mx = (e.clientX - x0) / s, my = (e.clientY - y0) / s;
+  if (horizontal === null && Math.hypot(mx, my) > 10) horizontal = Math.abs(mx) > Math.abs(my);
+  if (!horizontal) return;
+  dragging = true; dx = mx;
+  const edge = (current === 0 && dx > 0) || (current === pages.length - 1 && dx < 0);
+  track.style.transition = 'none';
+  track.style.transform = `translateX(${-480 * current + (edge ? dx / 3 : dx)}px)`;
+});
+function release(){
+  if (x0 === null) return;
+  const v = dx / Math.max(1, performance.now() - t0);
+  if (horizontal && (Math.abs(dx) > 80 || Math.abs(v) > 0.45)) { const prev = current; go(current + (dx < 0 ? 1 : -1)); if (current !== prev) vibrate(8); }
+  else go(current);
+  x0 = null;
+}
+track.addEventListener('pointerup', release);
+track.addEventListener('pointercancel', release);
+stage.addEventListener('click', e => { if (dragging) { e.stopPropagation(); e.preventDefault(); dragging = false; } }, true);
+
+// ---------- Paces: seconds of in, hold, out, hold ----------
+const PACES = [
+  { name: 'Box', steps: [4, 4, 4, 4], say: '4 in, 4 hold, 4 out, 4 hold' },
+  { name: 'Calm', steps: [4, 7, 8, 0], say: '4 in, 7 hold, 8 out' },
+  { name: 'Even', steps: [5, 0, 5, 0], say: '5 in, 5 out' },
+  { name: 'Unwind', steps: [4, 0, 6, 2], say: '4 in, 6 out, 2 rest' },
+];
+const WORDS = ['Breathe in', 'Hold', 'Breathe out', 'Rest'];
+document.getElementById('paces').innerHTML = PACES.map((p, i) =>
+  `<button class="opt" role="radio" data-i="${i}" style="top:${76 + i * 84}px"><b>${p.name}</b><span>${p.say}</span><i></i></button>`).join('');
+const markPaces = () => document.querySelectorAll('.opt').forEach(b => b.setAttribute('aria-checked', String(+b.dataset.i === settings.pace)));
+document.querySelectorAll('.opt').forEach(b => b.addEventListener('click', () => { settings.pace = +b.dataset.i; keep(); markPaces(); vibrate(10); stop(); paintIdle(); }));
+markPaces();
+// Setup
+const lengthBtn = document.getElementById('length'), LENGTHS = [1, 3, 5, 10];
+const markLength = () => { lengthBtn.querySelector('em').textContent = `${settings.minutes} min`; };
+lengthBtn.addEventListener('click', () => { settings.minutes = LENGTHS[(LENGTHS.indexOf(settings.minutes) + 1) % LENGTHS.length]; keep(); markLength(); vibrate(10); paintIdle(); });
+markLength();
+document.querySelectorAll('.toggle[data-setting]').forEach(btn => {
+  const k = btn.dataset.setting, mark = () => btn.setAttribute('aria-checked', String(!!settings[k]));
+  mark(); btn.addEventListener('click', () => { settings[k] = !settings[k]; keep(); mark(); vibrate(12); });
+});
+document.getElementById('primary').addEventListener('click', () => { go(0); start(); });
+
+// ---------- The session ----------
+const $ = id => document.getElementById(id);
+let run = null, paused = false, fixed = null;   // run = { t, total }; fixed = a scene's frozen moment
+function cycleOf(p){ return p.steps.reduce((a, b) => a + b, 0); }
+// Where the breath is at time t: phase index, seconds left in it, and the orb size 0..1
+function breath(p, t){
+  let c = t % cycleOf(p);
+  for (let i = 0; i < 4; i++) { const d = p.steps[i]; if (!d) continue;
+    if (c < d) { const k = c / d, e = 0.5 - 0.5 * Math.cos(Math.PI * k);
+      return { i, left: Math.ceil(d - c), k, size: i === 0 ? e : i === 1 ? 1 : i === 2 ? 1 - e : 0 }; }
+    c -= d; }
+  return { i: 0, left: 0, k: 0, size: 0 };
+}
+function start(){ run = { t: 0, total: settings.minutes * 60, last: -1 }; paused = false; vibrate(20); }
+function stop(){ run = null; paused = false; }
+function paintIdle(){ if (run) return; $('count').textContent = ''; $('phase').textContent = 'Tap to begin'; $('sub').textContent = `${PACES[settings.pace].name}, ${settings.minutes} min. Swipe for more`; }
+pages[0].addEventListener('click', () => {
+  if (!run) return start();
+  if (run.t >= run.total) return start();
+  paused = !paused; vibrate(paused ? 10 : 20);
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && run) paused = true; });
+
+// ---------- The orb ----------
+const cv = $('orb'), x = cv.getContext('2d'); x.setTransform(2, 0, 0, 2, 0, 0);
+const CX = 240, CY = 220, RMIN = 66, RMAX = 124;   // with its ring the orb spans y 82-358, clear of the camera and the text
+const TINT = [[95, 227, 212], [150, 170, 255], [70, 150, 255], [95, 200, 212]];
+function drawOrb(size, phase, k, progress, clock){
+  x.clearRect(0, 0, 480, 480);
+  const r = RMIN + (RMAX - RMIN) * size, c0 = TINT[phase], c1 = TINT[(phase + 1) % 4], mix = phase === 1 || phase === 3 ? k : 0;
+  const col = c0.map((v, i) => Math.round(v + (c1[i] - v) * mix * 0.5)), rgb = col.join(',');
+  // halo
+  const halo = x.createRadialGradient(CX, CY, r * 0.6, CX, CY, r * 1.7);
+  halo.addColorStop(0, `rgba(${rgb},.35)`); halo.addColorStop(1, `rgba(${rgb},0)`);
+  x.fillStyle = halo; x.beginPath(); x.arc(CX, CY, r * 1.7, 0, 7); x.fill();
+  // ripples while breathing in
+  for (let n = 0; n < 3; n++) { const q = (clock * 0.35 + n / 3) % 1; x.strokeStyle = `rgba(${rgb},${0.22 * (1 - q)})`; x.lineWidth = 2;
+    x.beginPath(); x.arc(CX, CY, r + 8 + q * 46, 0, 7); x.stroke(); }
+  // body
+  const body = x.createRadialGradient(CX - r * 0.35, CY - r * 0.4, r * 0.1, CX, CY, r);
+  body.addColorStop(0, '#e9fffb'); body.addColorStop(0.35, `rgb(${rgb})`); body.addColorStop(1, `rgb(${col.map(v => Math.round(v * 0.35)).join(',')})`);
+  x.fillStyle = body; x.beginPath(); x.arc(CX, CY, r, 0, 7); x.fill();
+  // slow light inside, so the orb feels alive
+  x.save(); x.beginPath(); x.arc(CX, CY, r, 0, 7); x.clip(); x.globalCompositeOperation = 'lighter';
+  for (let n = 0; n < 3; n++) { const a = clock * (0.25 + n * 0.1) + n * 2.1, px = CX + Math.cos(a) * r * 0.45, py = CY + Math.sin(a * 1.3) * r * 0.4;
+    const g = x.createRadialGradient(px, py, 0, px, py, r * 0.6); g.addColorStop(0, 'rgba(255,255,255,.16)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(CX - r, CY - r, r * 2, r * 2); }
+  x.restore();
+  // session progress: a thin ring outside the largest orb
+  if (progress !== null) {
+    x.strokeStyle = 'rgba(185,198,196,.18)'; x.lineWidth = 4; x.beginPath(); x.arc(CX, CY, RMAX + 12, 0, 7); x.stroke();
+    x.strokeStyle = '#5fe3d4'; x.lineCap = 'round'; x.beginPath(); x.arc(CX, CY, RMAX + 12, -Math.PI / 2, -Math.PI / 2 + Math.max(0.001, progress) * Math.PI * 2); x.stroke();
+  }
+}
+const pad = n => String(n).padStart(2, '0');
+function paint(clock){
+  const p = PACES[settings.pace];
+  if (!run) { drawOrb(0.25 + 0.06 * Math.sin(clock * 1.2), 0, 0, null, clock); return; }
+  const done = run.t >= run.total, b = breath(p, run.t);
+  drawOrb(done ? 0.3 : b.size, b.i, b.k, Math.min(1, run.t / run.total), clock);
+  if (done) { $('count').textContent = ''; $('phase').textContent = 'Well done'; $('sub').textContent = `${settings.minutes} min, tap to go again`; return; }
+  $('count').textContent = paused ? '' : b.left;
+  $('phase').textContent = paused ? 'Paused' : WORDS[b.i];
+  const left = Math.max(0, Math.ceil(run.total - run.t));
+  $('sub').textContent = paused ? 'Tap to go on' : `${Math.floor(left / 60)}:${pad(left % 60)} left`;
+}
+let lastT = performance.now(), clock = 0;
+function loop(t){
+  const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
+  if (!fixed) {
+    clock += dt;
+    if (run && !paused && run.t < run.total) {
+      const before = breath(PACES[settings.pace], run.t).i; run.t += dt; const now = breath(PACES[settings.pace], run.t);
+      if (run.t >= run.total) vibrate([30, 80, 30, 80, 30]);
+      else if (now.i !== before || run.last < 0) { run.last = now.i; vibrate(now.i === 0 ? 24 : now.i === 2 ? [12, 60, 12] : 8);
+        const d = PACES[settings.pace].steps[now.i]; if (now.i === 0) glide(196, 262, d); if (now.i === 2) glide(262, 196, d); }
+    }
+    paint(clock);
+  }
+  requestAnimationFrame(loop);
+}
+
+// Fixed scenes (check.py --states ...; screenshots; Muse's audit): no network, no saving.
+const SCENES = { idle: null, hero: 2.6, inhale: 2.6, hold: 5.5, exhale: 9.2, done: 999, pace: 'p', setup: 's' };
+function state(name){
+  if (!(name in SCENES)) return false;
+  const v = SCENES[name]; fixed = true; settings.pace = 0; settings.minutes = 3; markPaces(); markLength();
+  if (v === 'p' || v === 's') { go(v === 'p' ? 1 : 2, false); return true; }
+  go(0, false);
+  if (v === null) { stop(); paintIdle(); paint(1.2); return true; }
+  run = { t: v === 999 ? 180 : 64 + v, total: 180, last: 0 }; paused = false; paint(1.7); return true;   // 64 s = four whole Box cycles
+}
+window.charm = { get pages(){ return pages.length; }, go: i => go(i, false), get current(){ return current; }, state };
+go(0, false); paintIdle(); requestAnimationFrame(loop);
+
+if (DEBUG) stage.insertAdjacentHTML('beforeend', `<svg width="480" height="480" style="position:absolute;inset:0;z-index:99;pointer-events:none">
+  <rect x="48" y="48" width="384" height="384" fill="none" stroke="#3f3" stroke-dasharray="6 6"/>
+  <rect x="176" y="0" width="128" height="64" fill="rgba(255,60,60,.25)" stroke="#f44"/>
+  <line x1="0" x2="480" y1="144" y2="144" stroke="#39f" stroke-dasharray="4 6"/><line x1="0" x2="480" y1="336" y2="336" stroke="#39f" stroke-dasharray="4 6"/>
+  <path fill="none" stroke="#fff" d="M144 0H336A144 144 0 0 1 480 144V336A144 144 0 0 1 336 480H144A144 144 0 0 1 0 336V144A144 144 0 0 1 144 0Z"/></svg>`);
+</script>
+</body>
+</html>

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="color-scheme" content="dark only">
+<link rel="icon" href="data:,">
+<title>Arcs</title>
+<style>
+/* Arcs: four watch faces for the Muse Charm, 480 x 480 CSS px. Swipe between Rings, Bold, Dial and Words.
+   The time comes from the device clock: no network, nothing saved. Pure black around every face, which
+   costs nothing on OLED. Built from templates/app.html (theme base, three accents: coral, amber, teal). */
+:root{
+  color-scheme:dark only;
+  --sans:system-ui,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --hour:#ff5a7a; --minute:#ffb020; --second:#3fd0c9;
+}
+body[data-theme="base"]{--bg:#000;--surface:#15161b;--ink:#f5f4ee;--muted:#c9c6bd;--accent:#ffb020;--on-accent:#000;--font:var(--sans)}
+
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;
+  touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{font-family:var(--font);color:var(--ink)}
+#stage{position:fixed;left:50%;top:50%;width:480px;height:480px;overflow:hidden;background:var(--bg);transform:translate(-50%,-50%)}
+#title{position:absolute;left:80px;width:90px;top:28px;height:32px;z-index:5;font:600 22px/32px var(--font);text-align:right;white-space:nowrap;color:var(--ink)}
+#dots{position:absolute;left:316px;top:40px;height:8px;display:flex;gap:8px;z-index:5}
+#dots i{width:8px;height:8px;border-radius:4px;background:var(--muted);opacity:.45;transition:width .2s,opacity .2s}
+#dots i.on{width:22px;opacity:1;background:var(--accent)}
+#track{position:absolute;left:0;top:0;height:480px;display:flex;touch-action:none;will-change:transform}
+.page{position:relative;flex:0 0 480px;width:480px;height:480px}
+canvas{position:absolute;left:0;top:0;width:480px;height:480px;pointer-events:none}
+.num{font-variant-numeric:tabular-nums}
+
+/* Rings */
+#r-time{position:absolute;left:150px;width:180px;top:202px;text-align:center;font:700 50px/56px var(--font);letter-spacing:-1px}
+#r-date{position:absolute;left:150px;width:180px;top:258px;text-align:center;font:500 22px/28px var(--font);color:var(--muted)}
+.hint{position:absolute;left:48px;width:384px;top:404px;text-align:center;font:500 22px/26px var(--font);color:var(--muted);transition:opacity .6s}
+
+/* Bold */
+.big{position:absolute;left:48px;width:384px;text-align:center;font:800 156px/140px var(--font);letter-spacing:-7px}
+#b-h{top:92px;color:var(--hour)}   /* the font box starts about 20 px above the line: it clears the camera */
+#b-m{top:226px;color:var(--ink)}
+#b-day{position:absolute;left:48px;width:384px;top:384px;text-align:center;font:600 22px/28px var(--font);color:var(--muted);letter-spacing:3px;text-transform:uppercase}
+#b-sec{position:absolute;left:226px;top:380px;width:28px;height:4px;border-radius:2px;background:var(--second);display:none}
+
+/* Words */
+#words{position:absolute;left:48px;width:384px;top:96px;height:300px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px}
+#words .w{font:700 58px/64px var(--font);letter-spacing:-1px}
+#words .s{font:500 30px/40px var(--font);color:var(--muted)}
+#words .a{color:var(--hour)} #words .b{color:var(--minute)}
+#w-date{position:absolute;left:48px;width:384px;top:396px;text-align:center;font:500 22px/28px var(--font);color:var(--muted)}
+@media (prefers-reduced-motion:reduce){#track{transition:none!important}}
+</style>
+</head>
+<body data-theme="base">
+<div id="stage">
+  <div id="track">
+    <section class="page" data-name="Rings">
+      <canvas id="rings" width="960" height="960"></canvas>
+      <div id="r-time" class="num">--:--</div>
+      <div id="r-date"></div>
+      <div class="hint" id="hint">Swipe for more</div>
+    </section>
+    <section class="page" data-name="Bold">
+      <div class="big num" id="b-h">--</div>
+      <div class="big num" id="b-m">--</div>
+      <div id="b-day"></div>
+    </section>
+    <section class="page" data-name="Dial">
+      <canvas id="dial" width="960" height="960"></canvas>
+    </section>
+    <section class="page" data-name="Words">
+      <div id="words"></div>
+      <div id="w-date"></div>
+    </section>
+  </div>
+  <div id="title" data-chrome></div>
+  <div id="dots" aria-hidden="true" data-chrome></div>
+</div>
+
+<script>
+const DEBUG = false; // true = draws the safe box, camera and band to check in the preview
+
+// Screen: 480 x 480 scaled to the available space (on the Charm the scale is 1).
+const stage = document.getElementById('stage');
+function fit(){ const s = Math.min(innerWidth, innerHeight) / 480; stage.style.transform = `translate(-50%,-50%) scale(${s})`; }
+addEventListener('resize', fit); fit();
+const scale = () => stage.getBoundingClientRect().width / 480;
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// Small storage, always in try/catch. Arcs remembers the last face, for this visit at least.
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+function vibrate(p){ if (!navigator.vibrate) return; try { navigator.vibrate(p); } catch (e) {} }
+
+// Swipe pager (from the template).
+const track = document.getElementById('track'), pages = [...track.children];
+const title = document.getElementById('title'), dots = document.getElementById('dots');
+pages.forEach(() => dots.appendChild(document.createElement('i')));
+let current = 0;
+function go(i, animate = true){
+  current = Math.max(0, Math.min(pages.length - 1, i));
+  track.style.transition = animate ? 'transform .24s cubic-bezier(.2,.8,.2,1)' : 'none';
+  track.style.transform = `translateX(${-480 * current}px)`;
+  title.textContent = pages[current].dataset.name;
+  [...dots.children].forEach((p, k) => p.classList.toggle('on', k === current));
+  if (animate) save('arcs.face', current);
+  paint();
+}
+let x0 = null, y0 = 0, t0 = 0, dx = 0, horizontal = null, dragging = false;
+track.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; t0 = performance.now(); dx = 0; horizontal = null; dragging = false; });
+track.addEventListener('pointermove', e => {
+  if (x0 === null) return;
+  const s = scale(), mx = (e.clientX - x0) / s, my = (e.clientY - y0) / s;
+  if (horizontal === null && Math.hypot(mx, my) > 10) horizontal = Math.abs(mx) > Math.abs(my);
+  if (!horizontal) return;
+  dragging = true; dx = mx;
+  const edge = (current === 0 && dx > 0) || (current === pages.length - 1 && dx < 0);
+  track.style.transition = 'none';
+  track.style.transform = `translateX(${-480 * current + (edge ? dx / 3 : dx)}px)`;
+});
+function release(){
+  if (x0 === null) return;
+  const v = dx / Math.max(1, performance.now() - t0);
+  if (horizontal && (Math.abs(dx) > 80 || Math.abs(v) > 0.45)) { const prev = current; go(current + (dx < 0 ? 1 : -1)); if (current !== prev) { vibrate(8); hint.style.opacity = 0; } }
+  else go(current);
+  x0 = null;
+}
+track.addEventListener('pointerup', release);
+track.addEventListener('pointercancel', release);
+stage.addEventListener('click', e => { if (dragging) { e.stopPropagation(); e.preventDefault(); dragging = false; } }, true);
+
+// ---------- Faces ----------
+const $ = id => document.getElementById(id), hint = $('hint');
+const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+const C = { h: css('--hour'), m: css('--minute'), s: css('--second'), ink: css('--ink'), muted: css('--muted') };
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad = n => String(n).padStart(2, '0');
+let fixed = null;   // a fixed Date for the scenes; null = the device clock
+const now = () => fixed ? new Date(fixed) : new Date();
+const h12 = d => (d.getHours() % 12) || 12;
+
+function ctx2(id){ const c = $(id), x = c.getContext('2d'); x.setTransform(2, 0, 0, 2, 0, 0); return x; }
+const rx = ctx2('rings'), dx2 = ctx2('dial');
+function arc(x, cx, cy, r, w, from, to, color, alpha = 1){
+  x.globalAlpha = alpha; x.strokeStyle = color; x.lineWidth = w; x.lineCap = 'round';
+  x.beginPath(); x.arc(cx, cy, r, from, to); x.stroke(); x.globalAlpha = 1;
+}
+function rings(d){
+  const x = rx, cx = 240, cy = 236, top = -Math.PI / 2, ms = d.getMilliseconds();   // rings span y 75-397: the hint fits below
+  const v = [((d.getHours() % 12) + d.getMinutes() / 60) / 12, (d.getMinutes() + d.getSeconds() / 60) / 60, (d.getSeconds() + ms / 1000) / 60];
+  x.clearRect(0, 0, 480, 480);
+  [[150, C.h], [120, C.m], [90, C.s]].forEach(([r, col], i) => {
+    arc(x, cx, cy, r, 22, 0, Math.PI * 2, col, 0.16);
+    const end = top + Math.max(0.0001, v[i]) * Math.PI * 2;
+    const g = x.createConicGradient(top, cx, cy); g.addColorStop(0, col + '99'); g.addColorStop(Math.max(0.01, v[i]), col);
+    arc(x, cx, cy, r, 22, top, end, g);
+    x.fillStyle = '#fff'; x.globalAlpha = 0.85; x.beginPath(); x.arc(cx + Math.cos(end) * r, cy + Math.sin(end) * r, 4, 0, 7); x.fill(); x.globalAlpha = 1;
+  });
+  $('r-time').textContent = `${h12(d)}:${pad(d.getMinutes())}`;
+  $('r-date').textContent = `${DAYS[d.getDay()].slice(0, 3)} ${d.getDate()}`;
+}
+function bold(d){
+  $('b-h').textContent = pad(h12(d)); $('b-m').textContent = pad(d.getMinutes());
+  $('b-day').textContent = `${DAYS[d.getDay()]} ${d.getDate()}`;
+}
+function dial(d){
+  const x = dx2, cx = 240, cy = 254, R = 166;
+  x.clearRect(0, 0, 480, 480);
+  const face = x.createRadialGradient(cx, cy - 40, 20, cx, cy, R + 8); face.addColorStop(0, '#1d1e24'); face.addColorStop(1, '#0c0c0f');
+  x.fillStyle = face; x.beginPath(); x.arc(cx, cy, R + 8, 0, 7); x.fill();
+  x.strokeStyle = 'rgba(255,255,255,.08)'; x.lineWidth = 2; x.stroke();
+  for (let i = 0; i < 60; i++) { const a = i / 60 * Math.PI * 2, hour = i % 5 === 0, r0 = R - (hour ? 20 : 8);
+    x.strokeStyle = hour ? C.ink : 'rgba(201,198,189,.55)'; x.lineWidth = hour ? 5 : 2; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0); x.lineTo(cx + Math.sin(a) * (R - 2), cy - Math.cos(a) * (R - 2)); x.stroke(); }
+  x.fillStyle = C.ink; x.font = `700 32px ${css('--sans')}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  [[12, 0], [3, 1], [6, 2], [9, 3]].forEach(([n, k]) => { const a = k * Math.PI / 2, r = R - 46; x.fillText(String(n), cx + Math.sin(a) * r, cy - Math.cos(a) * r + 1); });
+  const s = d.getSeconds() + d.getMilliseconds() / 1000, m = d.getMinutes() + s / 60, h = (d.getHours() % 12) + m / 60;
+  const hand = (a, len, w, col, tail = 0) => { x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(cx - Math.sin(a) * tail, cy + Math.cos(a) * tail); x.lineTo(cx + Math.sin(a) * len, cy - Math.cos(a) * len); x.stroke(); };
+  x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 8; x.shadowOffsetY = 3;
+  hand(h / 12 * Math.PI * 2, R * 0.5, 12, C.h);
+  hand(m / 60 * Math.PI * 2, R * 0.78, 8, C.ink);
+  hand(s / 60 * Math.PI * 2, R * 0.86, 3, C.m, 26);
+  x.shadowBlur = 0; x.shadowOffsetY = 0;
+  x.fillStyle = C.m; x.beginPath(); x.arc(cx, cy, 9, 0, 7); x.fill(); x.fillStyle = '#000'; x.beginPath(); x.arc(cx, cy, 3, 0, 7); x.fill();
+}
+const NUM = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'];
+function words(d){
+  const total = d.getHours() * 60 + d.getMinutes(), r = Math.round(total / 5) * 5, mm = r % 60, hh = Math.floor(r / 60) % 12;
+  const exact = r === total, next = NUM[(hh + 1) % 12], here = NUM[hh];
+  const lead = exact ? "It's" : "It's about";
+  let lines;
+  if (mm === 0) lines = [[lead, 's'], [here, 'w a'], ["o'clock", 'w']];
+  else if (mm <= 30) lines = [[lead, 's'], [{ 5: 'five', 10: 'ten', 15: 'quarter', 20: 'twenty', 25: 'twenty-five', 30: 'half' }[mm], 'w b'], ['past', 's'], [here, 'w a']];
+  else lines = [[lead, 's'], [{ 35: 'twenty-five', 40: 'twenty', 45: 'quarter', 50: 'ten', 55: 'five' }[mm], 'w b'], ['to', 's'], [next, 'w a']];
+  $('words').innerHTML = lines.map(([t, c]) => `<div class="${c}">${t}</div>`).join('');
+  $('w-date').textContent = `${DAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+const FACES = [rings, bold, dial, words];
+function paint(){ FACES[current](now()); }
+// The smooth faces (Rings, Dial) redraw every frame while visible; the others once a second.
+let lastSecond = -1;
+function loop(){
+  if (!document.hidden && !fixed) { const d = new Date();
+    if (current === 0 || current === 2) FACES[current](d);
+    else if (d.getSeconds() !== lastSecond) { lastSecond = d.getSeconds(); FACES[current](d); } }
+  requestAnimationFrame(loop);
+}
+setTimeout(() => { hint.style.opacity = 0; }, 6000);
+
+// Fixed scenes (check.py --states ...; screenshots; Muse's audit): 10:09:32 on Thursday, December 17, 2026.
+const SCENES = { hero: 0, rings: 0, bold: 1, dial: 2, words: 3, quarter: 3 };
+function state(name){
+  if (!(name in SCENES)) return false;
+  fixed = new Date(2026, 11, 17, name === 'quarter' ? 18 : 10, name === 'quarter' ? 44 : 9, 32, 0);
+  hint.style.opacity = name === 'rings' ? 1 : 0; go(SCENES[name], false); return true;
+}
+window.charm = { get pages(){ return pages.length; }, go: i => go(i, false), get current(){ return current; }, state };
+go(Math.min(pages.length - 1, load('arcs.face', 0)), false); requestAnimationFrame(loop);
+
+if (DEBUG) stage.insertAdjacentHTML('beforeend', `<svg width="480" height="480" style="position:absolute;inset:0;z-index:99;pointer-events:none">
+  <rect x="48" y="48" width="384" height="384" fill="none" stroke="#3f3" stroke-dasharray="6 6"/>
+  <rect x="176" y="0" width="128" height="64" fill="rgba(255,60,60,.25)" stroke="#f44"/>
+  <line x1="0" x2="480" y1="144" y2="144" stroke="#39f" stroke-dasharray="4 6"/><line x1="0" x2="480" y1="336" y2="336" stroke="#39f" stroke-dasharray="4 6"/>
+  <path fill="none" stroke="#fff" d="M144 0H336A144 144 0 0 1 480 144V336A144 144 0 0 1 336 480H144A144 144 0 0 1 0 336V144A144 144 0 0 1 144 0Z"/></svg>`);
+</script>
+</body>
+</html>
