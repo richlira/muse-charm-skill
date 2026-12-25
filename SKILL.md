@@ -1,6 +1,6 @@
 ---
 name: muse-charm
-description: Builds HTML apps and games (Spaces) for Meta's Muse Charm, the 2" OLED screen that a page sees as 480 x 480 px, with corners of radius 144 and the camera at the top center. Use it when the user asks for an app, a game, a Space or a screen "for the Muse", "for the Charm" or "for my Muse Charm", when they want to know why an app does not look right there, or when a Space brief has to be written for Muse. Works for any agent: produces a self-contained index.html, checks it the way the device shows it, and then creates the Space or writes the message to paste to Muse.
+description: Builds HTML apps and games (Spaces) for Meta's Muse Charm, the 2" OLED screen that a page sees as 480 x 480 px, with corners of radius 144 and the camera at the top center. Use it when the user asks for an app, a game, a Space or a screen "for the Muse", "for the Charm" or "for my Muse Charm", when they want to know why an app does not look right there, or when a Space brief has to be written for Muse. Works for any agent. It produces a self-contained index.html, checks it the way the device shows it, and then creates the Space or writes the message to paste to Muse.
 ---
 
 # Muse Charm: HTML apps and games

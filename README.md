@@ -7,20 +7,24 @@
 
 <h1 align="center">muse-charm</h1>
 
-<p align="center">An agent skill for Muse Charm apps</p>
+<p align="center"><b>An agent skill for Claude Code, Codex and other coding agents</b><br>It builds apps and games for the Muse Charm</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-7D35A6?labelColor=1B1035" alt="License: MIT">
   <img src="https://img.shields.io/badge/format-Agent_Skill-AD3B90?labelColor=1B1035" alt="Format: Agent Skill">
   <img src="https://img.shields.io/badge/tested_in-Claude_Code-D94F7A?labelColor=1B1035" alt="Tested in: Claude Code">
+  <img src="https://img.shields.io/badge/also_loads_in-Codex_%C2%B7_Grok_Build_%C2%B7_Devin-EA6A6E?labelColor=1B1035" alt="Also loads in: Codex, Grok Build and Devin">
   <img src="https://img.shields.io/badge/screen-480_%C3%97_480-FB7F63?labelColor=1B1035" alt="Screen: 480 x 480">
 </p>
 
 An agent skill that builds HTML apps and games (Spaces) for the Muse Charm, checks them against the real
-screen geometry, and gets them onto the device. It is a plain `SKILL.md` folder, written for any agent:
-Muse can follow it and create the Space itself, and a coding agent such as
-[Claude Code](https://claude.com/claude-code) can follow it, run the checker, and write the message you
-paste to Muse.
+screen geometry, and gets them onto the device.
+
+It is a plain `SKILL.md` folder in the open [Agent Skills](https://agentskills.io) format, so it is not tied to
+one agent. [Claude Code](https://claude.com/claude-code), Codex, Grok Build and Devin all find it once it is
+[installed](#install): the agent builds the app, runs the checker and writes the message you paste to Muse.
+It is also written so that Muse can follow it and create the Space itself. So far the whole process has only
+been run in Claude Code (see [Status](#status)).
 
 The Charm page sees a 480 x 480 px viewport with corners of radius 144 and the camera at the top center.
 What looks fine in the Mac preview can be 1.5 mm tall in your hand. This skill designs in millimeters.
@@ -112,13 +116,15 @@ git clone https://github.com/richlira/muse-charm-skill ~/.claude/skills/muse-cha
 
 Then ask Claude Code for "a game for my Muse Charm" or "an app for the Charm".
 
-### Codex
+### Codex, Grok Build and Devin
 
 ```
-git clone https://github.com/richlira/muse-charm-skill ~/.codex/skills/muse-charm
+git clone https://github.com/richlira/muse-charm-skill ~/.agents/skills/muse-charm
 ```
 
-Codex loads skills from `$CODEX_HOME/skills`, which is `~/.codex/skills` by default.
+The three read `~/.agents/skills`, so one copy is enough. Codex and Devin also find it inside a project, in
+`.agents/skills/muse-charm`. If you cloned it into `~/.codex/skills`, the folder this README gave before, Codex
+still finds it there.
 
 ### Muse
 
@@ -129,7 +135,8 @@ of writing a message for itself. Not tested yet: see Status.
 ### Other agents
 
 The skill is a folder with a `SKILL.md`: put it wherever your agent loads skills, or point the agent at
-`SKILL.md`. Nothing in it depends on one agent.
+`SKILL.md`. Nothing in it depends on one agent. [OpenCode](https://opencode.ai/docs/skills/), for example, documents
+both `~/.agents/skills` and `~/.claude/skills`; not checked here.
 
 ### The checker
 
@@ -166,9 +173,10 @@ uses the manual list in section 9 of `charm-spec.md`, which follows the same thr
   Sprout and Tempo) have not been attached to Muse nor opened on a Charm. They pass the checker and the
   scripted tests above in Chromium only. Whether their saved settings and best scores survive closing the
   Space is as open as for any Space (see below).
-- Written for any agent since 2026-12-13, but so far it has only run in Claude Code. Running it in Codex,
-  installing it in Muse and the manual list in section 9 of `charm-spec.md` (for agents without the
-  checker) are untested.
+- Written for any agent since 2026-12-13, but so far it has only run in Claude Code. On 2026-12-23, Codex CLI
+  0.180.0, Grok Build 2.0.25 and Devin CLI 3000.18.2 listed it from `~/.agents/skills` in a clean home folder;
+  building an app with them is untested. So are installing it in Muse and the manual list in section 9 of
+  `charm-spec.md` (for agents without the checker).
 - Still missing: a photo on the device of Sky loading the weather and of Run, Lalo being played. Muse's own
   audit cannot confirm either (it blocks external requests and cannot tap a canvas).
 - Still open: whether a horizontal swipe reaches the page, what the system draws at the top and bottom,
